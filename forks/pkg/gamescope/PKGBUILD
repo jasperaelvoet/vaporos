@@ -1,0 +1,53 @@
+# VaporOS's gamescope: upstream at the commit in forks/sources (the 3.17.0
+# tag) plus forks/gamescope/*.patch (absolute pointer motion). Built by
+# build/forks.sh, which copies the patches next to this file. Based on Arch's
+# PKGBUILD for the same version.
+
+pkgname=gamescope
+_commit=e6674a98118ca7b098b98a3874b8f195ae1bf750
+_version=3.17.0
+pkgver=${_version}.vaporos
+pkgrel=1
+pkgdesc="SteamOS session compositing window manager, with absolute pointer motion (VaporOS)"
+arch=('x86_64')
+url="https://github.com/ValveSoftware/gamescope"
+license=('BSD-2-Clause' 'BSD-3-Clause' 'LicenseRef-Reshade')
+
+depends=(
+  'gcc-libs' 'glibc' 'lcms2' 'libavif' 'libcap' 'libdecor' 'libdrm' 'libei' 'libinput'
+  'libpipewire' 'libx11' 'libxcb' 'libxcomposite' 'libxcursor' 'libxdamage' 'libxext'
+  'libxfixes' 'libxi' 'libxkbcommon' 'libxmu' 'libxrender' 'libxres' 'libxtst'
+  'libxxf86vm' 'luajit' 'pixman' 'sdl2' 'seatd' 'systemd-libs' 'vulkan-icd-loader'
+  'wayland' 'xcb-util-errors' 'xcb-util-wm' 'xorg-xwayland'
+)
+makedepends=(
+  'benchmark' 'catch2' 'cmake' 'git' 'glslang' 'meson' 'ninja' 'vulkan-headers'
+  'wayland-protocols'
+)
+
+source=("$pkgname::git+$url.git#commit=$_commit")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$pkgname"
+    git submodule update --recursive --init --depth 1
+    meson subprojects download
+    local p
+    for p in "$startdir"/patches/*.patch; do
+        [[ -e $p ]] || continue
+        git apply --whitespace=nowarn "$p"
+    done
+}
+
+build() {
+    arch-meson "$pkgname" build \
+        -Dforce_fallback_for=glm,stb,libdisplay-info,libliftoff,vkroots \
+        -Dpipewire=enabled
+    # build/forks.sh sizes the compile jobs by memory and passes them as MAKEFLAGS (-jN).
+    meson compile -C build ${MAKEFLAGS:-}
+}
+
+package() {
+    DESTDIR="$pkgdir" meson install -C build --skip-subprojects
+    install -Dm644 "$pkgname/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

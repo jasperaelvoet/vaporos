@@ -70,11 +70,12 @@ libdrm
 hwdata
 
 # ---- The gaming session
-# Arch's build: cachyos-v3 has lagged behind it (3.16.25 against 3.16.31) and
-# would win on repo order. The mode-save-file/backend_set_dirty path VaporOS
-# uses to follow the client's resolution was verified against 3.16.31; 3.17.0
-# does not touch it.
-extra/gamescope
+# VaporOS's own build of 3.17.0 from forks/ (build/forks.sh): upstream drops
+# absolute pointer motion, which is all a phone's Moonlight sends in its
+# touchscreen mode. The mode-save-file/backend_set_dirty path VaporOS uses to
+# follow the client's resolution was verified against 3.16.31; 3.17.0 does
+# not touch it.
+vaporos/gamescope
 xorg-xwayland
 xorg-xprop
 seatd

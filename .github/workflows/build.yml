@@ -236,7 +236,7 @@ jobs:
             pacman-${{ hashFiles('packages.txt', 'build/pacman.conf', 'extensions/**/extension.json') }}-
             pacman-
 
-      # VaporOS's own packages (build/forks.sh: Sunshine with PyroWave) take
+      # VaporOS's own packages (build/forks.sh: Sunshine with PyroWave, gamescope) take
       # minutes to compile; reuse them until forks/ or the script changes.
       - uses: actions/cache@v6
         with:

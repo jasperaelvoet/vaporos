@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Builds VaporOS's forked packages (forks/pkg/*: PyroWave and Sunshine with the
-# PyroWave codec) and serves them as the local pacman repo [vaporos] that
+# Builds VaporOS's forked packages (forks/pkg/*: PyroWave, Sunshine with the
+# PyroWave codec, and gamescope with absolute pointer motion) and serves them as the local pacman repo [vaporos] that
 # build/pacman.conf lists before every other repo. Runs inside the vos-builder
 # container, as a stage of build/build.sh or on its own.
 #
@@ -16,7 +16,7 @@ WORK=${WORK:-/work}
 FORKS=$WORK/forks
 REPO=$FORKS/repo
 # Built in this order: each package's own makedepends may include the ones before it.
-PKGS=(pyrowave sunshine)
+PKGS=(pyrowave sunshine gamescope)
 
 key=$(cd "$SRC" && { find forks -type f ! -name '*.md' -print0; printf 'build/forks.sh\0'; } |
       LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
@@ -67,11 +67,14 @@ for pkg in "${PKGS[@]}"; do
     chown -R builder: "$dir"
 
     # makedepends and depends as root, so makepkg needs no sudo. The repo's
-    # own packages come from the files built just before.
-    mapfile -t deps < <(cd "$dir" && bash -c 'source PKGBUILD; printf "%s\n" "${depends[@]}" "${makedepends[@]}"' | grep -v -x -F -f <(printf '%s\n' "${PKGS[@]}") || true)
+    # own packages come from the files built just before, and only the ones
+    # this package names (gamescope needs neither PyroWave nor Sunshine).
+    mapfile -t all < <(cd "$dir" && bash -c 'source PKGBUILD; printf "%s\n" "${depends[@]}" "${makedepends[@]}"')
+    mapfile -t deps < <(printf '%s\n' "${all[@]}" | grep -v -x -F -f <(printf '%s\n' "${PKGS[@]}") || true)
     ((${#deps[@]} == 0)) || pacman -S --noconfirm --needed "${deps[@]}" >/dev/null
     for own in "${PKGS[@]}"; do
         [[ $own == "$pkg" ]] && break
+        printf '%s\n' "${all[@]}" | grep -q -x -F -- "$own" || continue
         pacman -U --noconfirm --needed "$REPO"/"$own"-[0-9]*.pkg.tar.zst >/dev/null
     done
 

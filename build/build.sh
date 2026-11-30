@@ -42,8 +42,8 @@
 # trust).
 #
 # Stages, and what makes them fast:
-#   forks     VaporOS's own packages (build/forks.sh: PyroWave and Sunshine with
-#             the PyroWave codec), compiled from forks/ into the local repo
+#   forks     VaporOS's own packages (build/forks.sh: PyroWave, Sunshine with
+#             the PyroWave codec, and gamescope), compiled from forks/ into the local repo
 #             [vaporos]. Cached in /work/forks until forks/ changes.
 #   base      pacstrap of packages.txt. Cached in /work/base and reused until
 #             packages.txt, pacman.conf or the forks change (or REFRESH=1).
@@ -199,8 +199,8 @@ basepac() {
         --dbpath "$WORK/base/var/lib/pacman" "$@"
 }
 
-# A "repo/package" line in packages.txt pins the repo, e.g. extra/gamescope
-# over the older one in cachyos-v3. Check that the pin held: the installed
+# A "repo/package" line in packages.txt pins the repo, e.g. vaporos/gamescope
+# over the one in extra. Check that the pin held: the installed
 # version must be the pinned repo's.
 for want in "${PACKAGES[@]}"; do
     [[ $want == */* ]] || continue
