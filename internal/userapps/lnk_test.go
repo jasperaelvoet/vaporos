@@ -145,6 +145,12 @@ var lnkFixtures = map[string]struct {
 		lnkSpec{local: "C:\\Games\\Foo\u0099\\????\\game.exe", workdir: `C:\Games`},
 		Link{LocalPath: `C:\Games\Foo™\????\game.exe`, WorkingDir: `C:\Games`, LocalPathANSI: true},
 	},
+	// Inno Setup under Wine: no arguments is one NUL, and the working
+	// folder ends in a backslash.
+	"inno-no-args.lnk": {
+		lnkSpec{local: `C:\Games\Some Game\Launcher.exe`, workdir: `C:\Games\Some Game\`, args: "\x00"},
+		Link{LocalPath: `C:\Games\Some Game\Launcher.exe`, WorkingDir: `C:\Games\Some Game\`, LocalPathANSI: true},
+	},
 	"relative.lnk": {
 		lnkSpec{rel: `..\..\..\..\..\..\Program Files\Tool\tool.exe`, name: "Tool"},
 		Link{RelativePath: `..\..\..\..\..\..\Program Files\Tool\tool.exe`},

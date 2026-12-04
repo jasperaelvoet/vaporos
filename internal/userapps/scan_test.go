@@ -179,7 +179,10 @@ func TestAutoPick(t *testing.T) {
 		{"two made by the run", []ScanCandidate{c("a", FromStartMenu, true), c("b", FromStartMenu, true)}, ""},
 		{"none new, one in total", []ScanCandidate{c("a", FromStartMenu, false), c("b", FromDesktop, true)}, "a"},
 		{"none new, two", []ScanCandidate{c("a", FromStartMenu, false), c("b", FromStartMenu, false)}, ""},
-		{"no start menu", []ScanCandidate{c("b", FromDesktop, true)}, ""},
+		{"no start menu, one desktop shortcut made by the run", []ScanCandidate{c("b", FromDesktop, true), c("c", FromDriveC, true)}, "b"},
+		{"no start menu, two desktop shortcuts", []ScanCandidate{c("a", FromDesktop, true), c("b", FromDesktop, true)}, ""},
+		{"no start menu, an older desktop shortcut", []ScanCandidate{c("b", FromDesktop, false)}, ""},
+		{"two in the start menu, one on the desktop", []ScanCandidate{c("a", FromStartMenu, true), c("b", FromStartMenu, true), c("c", FromDesktop, true)}, ""},
 		{"nothing", nil, ""},
 	} {
 		got, ok := AutoPick(tc.cands, true)
@@ -383,6 +386,30 @@ func TestScanAnsiShortcut(t *testing.T) {
 		if c.From == FromStartMenu && c.Label == "Game" {
 			t.Fatalf("an ambiguous '?' gave %+v", c)
 		}
+	}
+}
+
+// The shortcut an Inno Setup under Wine leaves on the public desktop
+// (FitGirl's): its one-NUL arguments are none, and it picks the program.
+func TestScanInnoShortcut(t *testing.T) {
+	b := newCLIBox(t)
+	root := b.add(installerApp())
+	cliWrite(t, filepath.Join(root, InstallingRel), nil)
+	t0 := time.Now().Add(-time.Hour)
+	cliMust(t, os.Chtimes(filepath.Join(root, InstallingRel), t0, t0))
+	cliWrite(t, filepath.Join(root, "pfx/drive_c/Games/Some Game/Launcher.exe"), []byte("MZ"))
+	cliWrite(t, filepath.Join(root, "pfx/drive_c/Games/Some Game/game/game.exe"), []byte("MZ"))
+	cliWrite(t, filepath.Join(root, "pfx/drive_c/users/Public/Desktop/Some Game.lnk"),
+		buildLnk(lnkFixtures["inno-no-args.lnk"].spec))
+	r := scanOut(t, b, "--root", root)
+	want := Candidate{Target: "pfx/drive_c/Games/Some Game/Launcher.exe", Workdir: "pfx/drive_c/Games/Some Game",
+		Args: []string{}, Label: "Some Game", From: FromDesktop}
+	if len(r.Candidates) != 2 || !reflect.DeepEqual(r.Candidates[0].Candidate, want) {
+		got, _ := json.MarshalIndent(r.Candidates, "", " ")
+		t.Fatalf("candidates:\n%s", got)
+	}
+	if c, ok := AutoPick(r.Candidates, true); !ok || c.Target != want.Target {
+		t.Errorf("AutoPick: %+v, %v", c, ok)
 	}
 }
 

@@ -50,8 +50,9 @@ type CheckResult struct {
 
 // AutoPick is the program vosd picks on its own, only when that is
 // unambiguous: after an install run the one start-menu candidate the run
-// made (with none, the one start-menu candidate at all), and for a
-// portable app its only candidate.
+// made (with none, the one start-menu candidate at all; with no start-menu
+// candidate, the one desktop shortcut the run made, all FitGirl's setups
+// leave), and for a portable app its only candidate.
 func AutoPick(cands []ScanCandidate, afterInstall bool) (Candidate, bool) {
 	if !afterInstall {
 		if len(cands) == 1 {
@@ -59,14 +60,16 @@ func AutoPick(cands []ScanCandidate, afterInstall bool) (Candidate, bool) {
 		}
 		return Candidate{}, false
 	}
-	var all, made []Candidate
+	var all, made, desktop []Candidate
 	for _, c := range cands {
-		if c.From != FromStartMenu {
-			continue
-		}
-		all = append(all, c.Candidate)
-		if c.New {
-			made = append(made, c.Candidate)
+		switch {
+		case c.From == FromStartMenu:
+			all = append(all, c.Candidate)
+			if c.New {
+				made = append(made, c.Candidate)
+			}
+		case c.From == FromDesktop && c.New:
+			desktop = append(desktop, c.Candidate)
 		}
 	}
 	switch {
@@ -74,6 +77,8 @@ func AutoPick(cands []ScanCandidate, afterInstall bool) (Candidate, bool) {
 		return made[0], true
 	case len(made) == 0 && len(all) == 1:
 		return all[0], true
+	case len(all) == 0 && len(desktop) == 1:
+		return desktop[0], true
 	}
 	return Candidate{}, false
 }

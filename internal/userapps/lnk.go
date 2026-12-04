@@ -108,6 +108,9 @@ func ParseLnk(b []byte) (Link, error) {
 			} else {
 				*s.to = ansiString(b[off : off+n])
 			}
+			// Inno Setup writes no arguments as one NUL: a string ends
+			// at its first, as it does for the shell.
+			*s.to, _, _ = strings.Cut(*s.to, "\x00")
 		}
 		off += n
 	}

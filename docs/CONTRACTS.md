@@ -2507,7 +2507,8 @@ The sources, in rank order (`from`):
 A `.lnk` (at most 64 KiB, read by a pure-Go MS-SHLLINK reader) gives its
 target from LinkInfo's `LocalBasePath` (with `CommonPathSuffix`), else its
 `RelativePath` from the `.lnk`'s folder, and its `WorkingDir` and
-`Arguments`; Wine writes LinkInfo in the code page only, read as Windows-1252
+`Arguments`, each ending at its first NUL (Inno Setup writes no arguments
+as one NUL); Wine writes LinkInfo in the code page only, read as Windows-1252
 (the image's `LANG=en_US.UTF-8`), where a `?` (no Windows name has one)
 stands for a character the code page could not hold and matches any one
 character of the one name that fits, else nothing; `C:\` maps to `pfx/drive_c/`, and so does `D:\` while
@@ -2549,7 +2550,9 @@ reached without a symlink (found case aside as above), as
 when counted). It picks a program on its own only when that is
 unambiguous: after an install run, when exactly one `start-menu` candidate
 was modified after the run began (with none, exactly one `start-menu`
-candidate at all), and for a portable app when exactly one candidate
+candidate at all; with no `start-menu` candidate, exactly one `desktop`
+candidate modified after the run began, which is all FitGirl's setups
+leave), and for a portable app when exactly one candidate
 exists; otherwise the card asks the person to choose (PUT `/apps/{id}`
 `target`, a candidate's or one `--check` passes). A scan with no candidate
 sets `error` `nothing-found`; scan's own failure is `scan-failed`, as is a
