@@ -1,19 +1,24 @@
-// pages/apps-edit.js: System › Apps' program sheet and rename (docs/CONTRACTS.md
-// "Apps", Scan and PUT /apps/{id}). The program is one of the last scan's
-// candidates or a path typed in, which the box checks; its arguments are a
-// line of words. Look again scans and lists what it found.
+// pages/apps-edit.js: System › Apps' program sheet, installer sheet and
+// rename (docs/CONTRACTS.md "Apps", Scan and PUT /apps/{id}). The program is
+// one of the last scan's candidates or a path typed in, which the box
+// checks; its arguments are a line of words. Look again scans and lists
+// what it found. The installer is one of the app's installers, the
+// likeliest first; run again also puts the app back to install.
 
 import { api, errorText } from '../core/api.js';
 import { byId, h } from '../core/dom.js';
 import { bindForm, busy, fieldError } from '../ui/form.js';
 import { closeSheet, openSheet } from '../ui/sheet.js';
 import * as W from '../apps-words.js';
+import * as F from '../apps-files.js';
 
 const TYPED = 'typed'; // the candidates' values are their indexes
 let P = null; // {x, merge, argsTouched}
 let R = null; // {x, merge}
+let I = null; // {x, merge, again, done}
 let pickForm = null;
 let renameForm = null;
+let instForm = null;
 const enc = encodeURIComponent;
 
 // --- the program
@@ -83,19 +88,19 @@ function wirePick(f) {
     saved: '',
     validate: () => {
       const errs = {};
-      const a = W.parseArgs(byId('apps-args').value);
-      if (W.argsError(a)) errs['apps-args'] = W.argsError(a);
+      const a = F.parseArgs(byId('apps-args').value);
+      if (F.argsError(a)) errs['apps-args'] = F.argsError(a);
       if (chosen() === TYPED) {
         const t = byId('apps-typed').value.trim();
         if (!t) errs['apps-typed'] = 'Type where the program is in its folder.';
-        else if (!/\.exe$/i.test(t) || !/^(pfx\/drive_c|files)\//.test(t) || W.pathError(t, W.LIMITS.target)) errs['apps-typed'] = 'Use an .exe under pfx/drive_c/ or files/, with / between folders.';
-        else if (/^pfx\/drive_c\/windows\//i.test(t)) errs['apps-typed'] = W.WINE_PART;
+        else if (!/\.exe$/i.test(t) || !/^(pfx\/drive_c|files)\//.test(t) || F.pathError(t, F.LIMITS.target)) errs['apps-typed'] = 'Use an .exe under pfx/drive_c/ or files/, with / between folders.';
+        else if (/^pfx\/drive_c\/windows\//i.test(t)) errs['apps-typed'] = F.WINE_PART;
       }
       return errs;
     },
     fieldFor: (err) => (err && err.status === 400 ? (/^arguments:/i.test(err.message) ? 'apps-args' : chosen() === TYPED ? 'apps-typed' : '') : ''),
     submit: async () => {
-      const body = { args: W.parseArgs(byId('apps-args').value) };
+      const body = { args: F.parseArgs(byId('apps-args').value) };
       if (chosen() === TYPED) {
         body.target = byId('apps-typed').value.trim();
       } else {
@@ -120,7 +125,7 @@ export function rename(x, { invoker, merge }) {
   renameForm = renameForm || bindForm(f, {
     saved: '',
     validate: () => {
-      const e = W.nameError(byId('apps-rename-name').value);
+      const e = F.nameError(byId('apps-rename-name').value);
       return e ? { 'apps-rename-name': e } : {};
     },
     fieldFor: (err) => (err && err.status === 400 ? 'apps-rename-name' : ''),
@@ -136,4 +141,36 @@ export function rename(x, { invoker, merge }) {
   byId('apps-rename-error').textContent = '';
   renameForm.setDirty(false);
   return openSheet(byId('apps-rename-sheet'), { invoker, initialFocus: byId('apps-rename-name') });
+}
+
+// --- the installer
+
+export function installer(x, { invoker, merge, again = false, done = () => {} }) {
+  I = { x, merge, again, done };
+  const f = byId('apps-inst-form');
+  instForm = instForm || bindForm(f, {
+    saved: '',
+    fieldFor: (err) => (err && err.status === 400 ? 'apps-inst' : ''),
+    submit: async () => {
+      const body = {};
+      const v = byId('apps-inst').value;
+      if (v !== I.x.installer) body.installer = v;
+      if (I.again) body.phase = 'install';
+      if (Object.keys(body).length) I.merge(await api('PUT', `/apps/${enc(I.x.id)}`, body));
+      closeSheet(byId('apps-inst-sheet'));
+      if (I.again) I.done();
+    },
+  });
+  byId('apps-inst-title').textContent = again ? `Run the installer of ${x.name} again` : `Installer of ${x.name}`;
+  byId('apps-inst-go').textContent = again ? 'Run again' : 'Save';
+  const sel = byId('apps-inst');
+  sel.replaceChildren(...(x.installers || []).map((p) => h('option', { value: p, text: p })));
+  sel.value = x.installer;
+  fieldError(sel, '');
+  byId('apps-inst-form-error').textContent = '';
+  // Run again needs no change; a change of installer does.
+  f.dataset.saveWhenDirty = again ? 'false' : 'true';
+  instForm.setDirty(false);
+  if (again) byId('apps-inst-go').disabled = false;
+  return openSheet(byId('apps-inst-sheet'), { invoker, initialFocus: sel });
 }

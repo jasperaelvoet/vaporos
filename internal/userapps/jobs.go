@@ -111,10 +111,11 @@ func refusedCode(err error) string {
 
 // The codes each command may refuse with (docs/CONTRACTS.md "Binary").
 var jobCodes = map[string][]string{
-	"unpack": {ErrBadArchive, ErrNoSpace, ErrUnpackFailed, CodeNotConnected, CodeFilesMissing},
-	"scan":   {ErrScanFailed, CodeNotConnected, CodeFilesMissing},
-	"check":  {CodeNotAProgram, CodeNotConnected, CodeFilesMissing},
-	"purge":  {CodePurgeFailed, CodeNotConnected},
+	"unpack":     {ErrBadArchive, ErrNoSpace, ErrUnpackFailed, ErrUDFDisc, ErrMultiPart, CodeNotConnected, CodeFilesMissing},
+	"installers": {ErrUnpackFailed, CodeNotConnected, CodeFilesMissing},
+	"scan":       {ErrScanFailed, CodeNotConnected, CodeFilesMissing},
+	"check":      {CodeNotAProgram, CodeNotConnected, CodeFilesMissing},
+	"purge":      {CodePurgeFailed, CodeNotConnected},
 }
 
 // runJob runs one vos apps command within limit, counting it as busy, and

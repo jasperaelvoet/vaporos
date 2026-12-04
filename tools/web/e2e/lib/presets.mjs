@@ -118,12 +118,15 @@ export const PRESETS = [
   { name: 'extensions-restart', group: 'extensions', topics: ['home', 'system', 'extensions'] },
   { name: 'extensions-attention', group: 'extensions', topics: ['home', 'system', 'extensions'] },
   // GET /apps (internal/web/fixtures/base/apps.json): none yet, an upload
-  // and an unpack, an installer running in the stream, and apps that need
-  // a choice.
+  // and an unpack, an installer running in the stream, apps that need a
+  // choice, installers in archives, and installers kept on a drive that is
+  // away.
   { name: 'apps-empty', group: 'apps', topics: ['system', 'apps'] },
   { name: 'apps-uploading', group: 'apps', topics: ['system', 'apps'] },
   { name: 'apps-installing', group: 'apps', topics: ['home', 'system', 'apps'] },
   { name: 'apps-pick', group: 'apps', topics: ['system', 'apps'] },
+  { name: 'apps-archive', group: 'apps', topics: ['system', 'apps'] },
+  { name: 'apps-split', group: 'apps', topics: ['system', 'apps'] },
   {
     name: 'installer-code',
     group: 'installer',

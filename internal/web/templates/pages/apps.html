@@ -5,7 +5,8 @@
   (cold while it is set up, warm once it plays), over the steps it goes
   through. Uploads run from this tab in 16 MiB chunks and resume from what
   the box has. Restart Steam shows new tiles. The add sheet, the program
-  sheet and rename are lazy modules (apps-add.js, apps-edit.js).
+  sheet, the installer sheet and rename are lazy modules (apps-add.js,
+  apps-edit.js).
   pages/apps.js fills it; styles/pages/apps.css is its look.
 */ -}}
 {{define "content"}}
@@ -31,8 +32,8 @@
     <h2 class="apps-empty-title" id="apps-empty-title" tabindex="-1">Bring your own games.</h2>
     <p class="apps-empty-text">Upload a Windows game or program from this browser. It gets a Windows of its own and its own tile in Steam.</p>
     <ul class="apps-kinds" role="list">
-      <li class="apps-kind"><b class="apps-kind-name">An installer</b><span class="apps-kind-text">A setup .exe or .msi, with its .bin parts. It runs in your stream the first time you start it.</span></li>
-      <li class="apps-kind"><b class="apps-kind-name">Ready to run</b><span class="apps-kind-text">A game's .exe, a zip or a whole folder. It starts as it is.</span></li>
+      <li class="apps-kind"><b class="apps-kind-name">An installer</b><span class="apps-kind-text">A setup .exe or .msi with its .bin parts, its folder, or an archive with it inside. It runs in your stream the first time you start it.</span></li>
+      <li class="apps-kind"><b class="apps-kind-name">Ready to run</b><span class="apps-kind-text">A game's .exe, an archive (.zip, .7z, .rar, .iso) or a whole folder. It starts as it is.</span></li>
     </ul>
     <button class="btn primary" id="apps-add-first" type="button" disabled>{{icon "plus"}}Add an app</button>
   </section>
@@ -54,6 +55,7 @@
       <p class="apps-bar-text" data-part="bar-text"></p>
     </div>
     <p class="apps-line" data-part="line"></p>
+    <p class="apps-hint" data-part="hint" hidden></p>
     <p class="apps-pending" data-part="pending" hidden>Shows in Steam once Steam restarts</p>
     <div class="apps-actions" data-part="actions" hidden></div>
     <details class="apps-more" data-part="more">
@@ -75,9 +77,10 @@
       <fieldset class="apps-choice">
         <legend class="field-label apps-legend">What is it?</legend>
         <div class="apps-options">
-          <label class="apps-option"><input class="apps-radio" type="radio" name="kind" value="installer" checked><span class="apps-dot" aria-hidden="true"></span><span class="apps-option-text"><span class="apps-option-name">An installer</span><span class="apps-option-sub">Setup .exe or .msi, with its .bin parts</span></span></label>
-          <label class="apps-option"><input class="apps-radio" type="radio" name="kind" value="portable"><span class="apps-dot" aria-hidden="true"></span><span class="apps-option-text"><span class="apps-option-name">Ready to run</span><span class="apps-option-sub">A game's .exe, a zip or a folder</span></span></label>
+          <label class="apps-option"><input class="apps-radio" type="radio" name="kind" value="installer" checked><span class="apps-dot" aria-hidden="true"></span><span class="apps-option-text"><span class="apps-option-name">An installer</span><span class="apps-option-sub">Setup .exe or .msi with its parts, its folder, or an archive</span></span></label>
+          <label class="apps-option"><input class="apps-radio" type="radio" name="kind" value="portable"><span class="apps-dot" aria-hidden="true"></span><span class="apps-option-text"><span class="apps-option-name">Ready to run</span><span class="apps-option-sub">A game's .exe, an archive or a folder</span></span></label>
         </div>
+        <p class="field-hint apps-kind-hint" id="apps-kind-hint" hidden></p>
       </fieldset>
 
       <div class="apps-drop" id="apps-drop">
@@ -94,6 +97,7 @@
       <div class="apps-picked" id="apps-picked" hidden>
         <p class="apps-picked-sum" id="apps-picked-sum"></p>
         <ul class="apps-files" id="apps-picked-list" role="list"></ul>
+        <p class="field-hint" id="apps-picked-note" hidden></p>
       </div>
       <p class="field-error" id="apps-files-error" role="alert" hidden></p>
 
@@ -108,10 +112,16 @@
         <p class="field-error" id="apps-name-error" hidden></p>
       </div>
       <div class="field">
-        <label class="field-label" for="apps-disk">Drive</label>
+        <label class="field-label" for="apps-disk" id="apps-disk-label">Install to</label>
         <div class="apps-select"><select class="input" id="apps-disk" aria-describedby="apps-disk-hint apps-disk-error"></select></div>
-        <p class="field-hint" id="apps-disk-hint">Its files and its Windows folder go here. An installer needs room for what it installs too.</p>
+        <p class="field-hint" id="apps-disk-hint">The game, its saves and its Windows folder go here. Installing needs room here too.</p>
         <p class="field-error" id="apps-disk-error" hidden></p>
+      </div>
+      <div class="field" id="apps-files-disk-field">
+        <label class="field-label" for="apps-files-disk">Keep the installer on</label>
+        <div class="apps-select"><select class="input" id="apps-files-disk" aria-describedby="apps-files-disk-hint apps-files-disk-error"></select></div>
+        <p class="field-hint" id="apps-files-disk-hint">The installer's files go here. You can unplug it once the game is installed.</p>
+        <p class="field-error" id="apps-files-disk-error" hidden></p>
       </div>
       <p class="form-error" id="apps-add-error" role="alert"></p>
     </div>
@@ -156,6 +166,29 @@
     <footer class="sheet-actions">
       <button class="btn ghost" type="button" data-close>Cancel</button>
       <button class="btn primary" id="apps-pick-go" type="submit">Save</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="sheet" id="apps-inst-sheet" aria-labelledby="apps-inst-title" data-snap="medium">
+  <div class="sheet-handle" data-part="handle" aria-hidden="true"></div>
+  <header class="sheet-head">
+    <h2 class="sheet-title" id="apps-inst-title" tabindex="-1">Installer</h2>
+    <button class="sheet-close" type="button" data-close aria-label="Close">{{icon "close"}}</button>
+  </header>
+  <form class="contents" id="apps-inst-form" novalidate>
+    <div class="sheet-body">
+      <div class="field">
+        <label class="field-label" for="apps-inst">Installer</label>
+        <div class="apps-select"><select class="input mono" id="apps-inst" aria-describedby="apps-inst-hint apps-inst-error"></select></div>
+        <p class="field-hint" id="apps-inst-hint">Runs in your stream the next time you start it in Steam. The likeliest is first.</p>
+        <p class="field-error" id="apps-inst-error" hidden></p>
+      </div>
+      <p class="form-error" id="apps-inst-form-error" role="alert"></p>
+    </div>
+    <footer class="sheet-actions">
+      <button class="btn ghost" type="button" data-close>Cancel</button>
+      <button class="btn primary" id="apps-inst-go" type="submit">Save</button>
     </footer>
   </form>
 </dialog>

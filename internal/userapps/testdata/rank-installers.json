@@ -1,0 +1,84 @@
+{
+  "description": "RankInstallers (internal/userapps/validate.go) and the page's rankInstallers (apps-words.js) rank the installers among an app's files the same way: shallowest first, then a name starting with setup, install, any other, autorun or launcher last (case aside), then the most -N.bin parts beside it, then the largest, then the path's byte order. Only .exe and .msi files whose every component cmd takes; for installer-archive only those in setup/, at most 8 components.",
+  "cases": [
+    {
+      "name": "GOG setup with a DLC setup beside it",
+      "source": "installer",
+      "files": [
+        {"path": "setup_witcher_3_dlc_(456).exe", "size": 9000000},
+        {"path": "setup_witcher_3_dlc_(456)-1.bin", "size": 1000000000},
+        {"path": "setup_witcher_3_(123).exe", "size": 5000000},
+        {"path": "setup_witcher_3_(123)-1.bin", "size": 4000000000},
+        {"path": "setup_witcher_3_(123)-2.bin", "size": 4000000000}
+      ],
+      "want": ["setup_witcher_3_(123).exe", "setup_witcher_3_dlc_(456).exe"]
+    },
+    {
+      "name": "a disc's autorun after its installer",
+      "source": "installer",
+      "files": [
+        {"path": "AUTORUN.EXE", "size": 900000},
+        {"path": "Game.exe", "size": 100},
+        {"path": "Install.exe", "size": 2000},
+        {"path": "launcher.exe", "size": 5000},
+        {"path": "Data/data1.cab", "size": 600000000}
+      ],
+      "want": ["Install.exe", "Game.exe", "AUTORUN.EXE", "launcher.exe"]
+    },
+    {
+      "name": "FitGirl's folder: setup.exe before MD5/QuickSFV.EXE",
+      "source": "installer",
+      "files": [
+        {"path": "MD5/QuickSFV.EXE", "size": 103424},
+        {"path": "MD5/fitgirl-bins.md5", "size": 900},
+        {"path": "Verify BIN files before installation.bat", "size": 100},
+        {"path": "fg-01.bin", "size": 4000000000},
+        {"path": "fg-02.bin", "size": 3000000000},
+        {"path": "setup.exe", "size": 5000000}
+      ],
+      "want": ["setup.exe", "MD5/QuickSFV.EXE"]
+    },
+    {
+      "name": "the parts count case aside",
+      "source": "installer",
+      "files": [
+        {"path": "Setup.EXE", "size": 10},
+        {"path": "setup-1.bin", "size": 10},
+        {"path": "setupx.exe", "size": 100}
+      ],
+      "want": ["Setup.EXE", "setupx.exe"]
+    },
+    {
+      "name": "size, then the path's bytes",
+      "source": "installer",
+      "files": [
+        {"path": "a.exe", "size": 10},
+        {"path": "B.exe", "size": 10},
+        {"path": "c.msi", "size": 20},
+        {"path": "a,b.exe", "size": 999},
+        {"path": "readme.txt", "size": 999}
+      ],
+      "want": ["c.msi", "B.exe", "a.exe"]
+    },
+    {
+      "name": "an installer's archive: setup/ only, at most 8 deep",
+      "source": "installer-archive",
+      "files": [
+        {"path": "setup/MD5/QuickSFV.EXE", "size": 103424},
+        {"path": "setup/Redist/vcredist_x64.exe", "size": 103424},
+        {"path": "setup/setup.exe", "size": 5000000},
+        {"path": "setup/fg-01.bin", "size": 4000000000},
+        {"path": "other.exe", "size": 1},
+        {"path": "setup/a/b/c/d/e/f/g.exe", "size": 1},
+        {"path": "setup/a/b/c/d/e/f/g/h.exe", "size": 1}
+      ],
+      "want": ["setup/setup.exe", "setup/MD5/QuickSFV.EXE", "setup/Redist/vcredist_x64.exe", "setup/a/b/c/d/e/f/g.exe"]
+    },
+    {
+      "name": "none",
+      "source": "installer",
+      "files": [{"path": "game.bin", "size": 1}],
+      "want": []
+    }
+  ]
+}

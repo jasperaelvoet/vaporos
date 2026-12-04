@@ -1,5 +1,5 @@
 {
-  "description": "Apps: what adding, uploading, changing and starting an app refuse (names, files, the installer, targets, arguments and phases, in userapps' words), an upload in chunks that resumes at what the box has, a zip that unpacks and is scanned, an installer that runs in the stream and is scanned when it closes, Restart Steam, a program to choose, Add to Steam again and a session's start that adds the pending tiles.",
+  "description": "Apps: what adding, uploading, changing and starting an app refuse (names, files, the installer, targets, arguments and phases, in userapps' words), an upload in chunks that resumes at what the box has, an archive that unpacks and is scanned, an installer's archive kept on another drive that unpacks into its installers, an installer that runs in the stream and is scanned when it closes, Restart Steam, a program to choose, Add to Steam again and a session's start that adds the pending tiles.",
   "vectors": [
     {
       "name": "apps-refusals",
@@ -9,15 +9,23 @@
         {"req": "GET /apps", "passive": true, "expect": {"body": {"apps": [{"id": "aq3x7kd2mwp", "steam": {"status": "added"}}, {"id": "ab5rn4tvhq2", "steam": {"status": "pending"}}], "streaming": false, "proton": true}}},
         {"req": "POST /apps", "body": {"name": " ", "source": "exe", "disk": "/var", "files": [{"path": "game.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "the name is empty"}}},
         {"req": "POST /apps", "body": {"name": "Game", "source": "exe", "disk": "/var", "files": [{"path": "../game.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "\"../game.exe\": the name \"..\" is not allowed"}}},
-        {"req": "POST /apps", "body": {"name": "Game", "source": "zip", "disk": "/var", "files": [{"path": "game.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "a zip source is one .zip"}}},
-        {"req": "POST /apps", "body": {"name": "Game", "source": "installer", "disk": "/var", "files": [{"path": "a.exe", "size": 1}, {"path": "b.msi", "size": 1}]}, "expect": {"status": 400, "body": {"error": "say which file is the installer"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "zip", "disk": "/var", "files": [{"path": "game.zip", "size": 1}]}, "expect": {"status": 400, "body": {"error": "unknown source \"zip\""}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "archive", "disk": "/var", "files": [{"path": "game.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "\"game.exe\" is not a .zip, .7z, .rar or .iso"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "archive", "disk": "/var", "files": [{"path": "Game.part2.rar", "size": 1}]}, "expect": {"status": 400, "body": {"error": "VaporOS takes an archive in one file. Unpack it on your computer and add the folder instead."}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "archive", "disk": "/var", "files": [{"path": "Game.7z.001", "size": 1}]}, "expect": {"status": 400, "body": {"error": "VaporOS takes an archive in one file. Unpack it on your computer and add the folder instead."}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "archive", "disk": "/var", "files": [{"path": "Game.r00", "size": 1}]}, "expect": {"status": 400, "body": {"error": "VaporOS takes an archive in one file. Unpack it on your computer and add the folder instead."}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "archive", "disk": "/var", "files": [{"path": "Game.z01", "size": 1}]}, "expect": {"status": 400, "body": {"error": "VaporOS takes an archive in one file. Unpack it on your computer and add the folder instead."}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "installer-archive", "disk": "/var", "files": [{"path": "Setup.7z", "size": 1}], "installer": "setup.exe"}, "expect": {"status": 400, "body": {"error": "only an installer source names an installer"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "exe", "disk": "/var", "files_disk": "/var/mnt/Games", "files": [{"path": "game.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "only an installer's files may be kept on another drive"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "installer", "disk": "/var", "files": [{"path": "readme.txt", "size": 1}]}, "expect": {"status": 400, "body": {"error": "no installer: none of the files is an .exe or .msi VaporOS can run"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "installer", "disk": "/var", "files": [{"path": "a.exe", "size": 1}, {"path": "b.msi", "size": 1}], "installer": "c.exe"}, "expect": {"status": 400}},
         {"req": "POST /apps", "body": {"name": "Game", "source": "installer", "disk": "/var", "files": [{"path": "set%up.exe", "size": 1}], "installer": "set%up.exe"}, "expect": {"status": 400, "body": {"error": "the installer's path \"set%up.exe\" holds a character cmd would misread"}}},
         {"req": "POST /apps", "body": {"name": "Game", "source": "folder", "disk": "/var", "files": [{"path": "G/a.exe", "size": 1}, {"path": "g/A.EXE", "size": 1}]}, "expect": {"status": 400, "body": {"error": "\"g/A.EXE\" is there twice, or is a folder too"}}},
         {"req": "POST /apps", "body": {"name": "Game", "source": "exe", "disk": "/var", "files": [{"path": "big.exe", "size": 2199023255552}]}, "expect": {"status": 400, "body": {"error": "\"big.exe\": bad size 2199023255552"}}},
         {"req": "POST /apps", "body": {"name": "Game", "source": "exe", "disk": "/var/mnt/Nope", "files": [{"path": "game.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "\"/var/mnt/Nope\" is no drive apps can go on"}}},
         {"req": "POST /apps", "body": {"name": "Game", "files": 7}, "expect": {"status": 400}},
         {"req": "POST /apps", "raw": "{", "expect": {"status": 400}},
-        {"req": "POST /apps", "body": {"name": "Game", "source": "exe", "disk": "/mnt/Games", "files": [{"path": "game.exe", "size": 500000000000}]}, "expect": {"status": 507, "body": {"code": "no-space", "need": 500000000000, "free": 418926258176}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "exe", "disk": "/mnt/Games", "files": [{"path": "game.exe", "size": 500000000000}]}, "expect": {"status": 507, "body": {"code": "no-space", "need": 500000000000, "free": 418926258176, "disk": "/var/mnt/Games"}}},
         {"req": "PUT /apps/anope2aaaaa", "body": {"name": "x"}, "expect": {"status": 404, "body": {"error": "no such app"}}},
         {"req": "PUT /apps/aq3x7kd2mwp", "body": {"name": "\t"}, "expect": {"status": 400, "body": {"error": "name: the name is empty"}}},
         {"req": "PUT /apps/aq3x7kd2mwp", "body": {"target": "pfx/drive_c/windows/system32/notepad.exe"}, "expect": {"status": 400, "body": {"error": "target: \"pfx/drive_c/windows/system32/notepad.exe\" is part of Wine"}}},
@@ -41,7 +49,7 @@
       "preset": "idle",
       "ignore_topics": ["power.idle"],
       "steps": [
-        {"req": "POST /apps", "body": {"name": " Celeste ", "source": "zip", "disk": "/state", "files": [{"path": "Celeste.zip", "size": 8}]}, "expect": {"status": 201, "body": {"id": "anewaaaaaab", "key": "anewaaaaaab", "name": "Celeste", "disk": "/var", "state": "receiving", "phase": "play", "installer": "", "bytes": 8, "received": 0, "steam": {"status": "pending"}, "job": null}, "events": [["apps.state", {"apps": [{}, {}, {"id": "anewaaaaaab"}]}]]}},
+        {"req": "POST /apps", "body": {"name": " Celeste ", "source": "archive", "disk": "/state", "files": [{"path": "Celeste.zip", "size": 8}]}, "expect": {"status": 201, "body": {"id": "anewaaaaaab", "key": "anewaaaaaab", "name": "Celeste", "disk": "/var", "files_disk": "/var", "state": "receiving", "phase": "play", "installer": "", "installers": [], "bytes": 8, "received": 0, "steam": {"status": "pending"}, "job": null}, "events": [["apps.state", {"apps": [{}, {}, {"id": "anewaaaaaab"}]}]]}},
         {"req": "PUT /apps/anewaaaaaab/files/0?offset=0", "raw": "abcd", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 200, "body": {"received": 4}}},
         {"req": "PUT /apps/anewaaaaaab/files/0?offset=0", "raw": "abcd", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 409, "body": {"received": 4}}},
         {"req": "PUT /apps/anewaaaaaab/files/0?offset=4", "raw": "0123456789", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 400, "body": {"error": "these bytes go past the file's size"}}},
@@ -86,6 +94,9 @@
         {"req": "POST /apps/aj2tbn6kwqd/scan", "body": {}, "expect": {"status": 200, "body": {"error": "nothing-found", "candidates": [], "target": ""}}},
         {"req": "POST /apps/ak5vfr3hmye/scan", "body": {}, "expect": {"status": 409, "body": {"reason": "not-ready"}}},
         {"req": "PUT /apps/ak5vfr3hmye", "body": {"args": []}, "expect": {"status": 409, "body": {"reason": "not-ready"}}},
+        {"req": "PUT /apps/ak5vfr3hmye", "body": {"phase": "play"}, "expect": {"status": 409, "body": {"reason": "not-ready"}}},
+        {"req": "PUT /apps/ak5vfr3hmye", "body": {"phase": "install"}, "expect": {"status": 400, "body": {"error": "phase: only an installer runs again"}}},
+        {"req": "GET /apps", "passive": true, "expect": {"body": {"apps": [{}, {}, {"id": "ak5vfr3hmye", "state": "failed", "error": "bad-archive"}, {}]}}},
         {"req": "POST /apps/am4qcd7xnts/readd", "body": {}, "expect": {"status": 200, "body": {"key": "am4qcd7xnts-1", "steam": {"status": "pending"}}}},
         {"req": "POST /apps/am4qcd7xnts/readd", "body": {}, "expect": {"status": 409, "body": {"reason": "not-deleted"}}},
         {"req": "PUT /apps/am4qcd7xnts", "body": {"name": "Portal: Stories"}, "expect": {"status": 200, "body": {"name": "Portal: Stories", "key": "am4qcd7xnts-1"}}},
@@ -94,6 +105,23 @@
         {"req": "GET /apps", "passive": true, "expect": {"body": {"streaming": true, "apps": [{}, {}, {"id": "am4qcd7xnts", "steam": {"status": "added", "gameid": "16341167224809062400"}}]}}},
         {"req": "POST /apps/am4qcd7xnts/start", "body": {}, "expect": {"status": 200, "body": {"started": true}}},
         {"req": "POST /apps/ah7mxc2pzrf/start", "body": {}, "expect": {"status": 409, "body": {"reason": "game-running"}}}
+      ]
+    },
+    {
+      "name": "apps-installer-archive",
+      "preset": "idle",
+      "ignore_topics": ["power.idle"],
+      "steps": [
+        {"req": "POST /apps", "body": {"name": "Witcher", "source": "installer-archive", "disk": "/var", "files_disk": "/mnt/Games", "files": [{"path": "w3.7z", "size": 4}]}, "expect": {"status": 201, "body": {"id": "anewaaaaaab", "source": "installer-archive", "disk": "/var", "files_disk": "/var/mnt/Games", "files_drive": {"label": "Games", "connected": true}, "state": "receiving", "phase": "install", "installer": "", "installers": []}}},
+        {"req": "PUT /apps/anewaaaaaab/files/0?offset=0", "raw": "abcd", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 200, "body": {"received": 4}}},
+        {"req": "POST /apps/anewaaaaaab/finish", "body": {}, "expect": {"status": 200, "body": {"state": "unpacking", "job": {"kind": "unpack"}}}},
+        {"wait": {"topic": "apps.state", "data": {"apps": [{}, {}, {"id": "anewaaaaaab", "state": "ready", "job": null}]}}, "expect": {"matched": true}},
+        {"req": "GET /apps", "passive": true, "expect": {"body": {"apps": [{}, {}, {"id": "anewaaaaaab", "state": "ready", "phase": "install", "installer": "setup/setup.exe", "installers": ["setup/setup.exe"], "candidates": [], "used": 8}]}}},
+        {"req": "PUT /apps/anewaaaaaab", "body": {"installer": "setup/other.exe"}, "expect": {"status": 400, "body": {"error": "installer: \"setup/other.exe\" is none of its installers"}}},
+        {"req": "PUT /apps/anewaaaaaab", "body": {"installer": "setup/setup.exe", "phase": "install"}, "expect": {"status": 200, "body": {"installer": "setup/setup.exe", "phase": "install"}}},
+        {"req": "PUT /apps/anewaaaaaab", "body": {"target": "files/setup/setup.exe"}, "expect": {"status": 400, "body": {"error": "target: \"files/setup/setup.exe\" is part of the setup, not what it installed"}}},
+        {"req": "PUT /apps/ab5rn4tvhq2", "body": {"installer": "x.exe"}, "expect": {"status": 400, "body": {"error": "installer: Cave Story has no installer"}}},
+        {"req": "POST /apps", "body": {"name": "Big", "source": "installer-archive", "disk": "/var", "files_disk": "/var/mnt/Games", "files": [{"path": "big.rar", "size": 300000000000}]}, "expect": {"status": 507, "body": {"code": "no-space", "need": 600000000000, "free": 418926258172, "disk": "/var/mnt/Games"}}}
       ]
     }
   ]

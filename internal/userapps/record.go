@@ -30,10 +30,11 @@ const Schema = 1
 const (
 	KindWindows = "windows"
 
-	SourceInstaller = "installer"
-	SourceExe       = "exe"
-	SourceZip       = "zip"
-	SourceFolder    = "folder"
+	SourceInstaller        = "installer"
+	SourceExe              = "exe"
+	SourceArchive          = "archive"
+	SourceInstallerArchive = "installer-archive"
+	SourceFolder           = "folder"
 
 	StateReceiving = "receiving"
 	StateUnpacking = "unpacking"
@@ -47,6 +48,7 @@ const (
 	FromDesktop      = "desktop"
 	FromFiles        = "files"
 	FromProgramFiles = "program-files"
+	FromDriveC       = "drive-c"
 	FromTyped        = "typed"
 )
 
@@ -57,6 +59,9 @@ const (
 	ErrUnpackFailed = "unpack-failed"
 	ErrNothingFound = "nothing-found"
 	ErrScanFailed   = "scan-failed"
+	ErrNoInstaller  = "no-installer"
+	ErrUDFDisc      = "udf-disc"
+	ErrMultiPart    = "multi-part"
 )
 
 // ErrTooLarge means the record would not fit in MaxRecord.
@@ -86,8 +91,11 @@ type App struct {
 	Source      string      `json:"source"`
 	Disk        string      `json:"disk"`
 	UUID        string      `json:"uuid"`
+	FilesDisk   string      `json:"files_disk"`
+	FilesUUID   string      `json:"files_uuid"`
 	Files       []File      `json:"files"`
 	Installer   string      `json:"installer"`
+	Installers  []string    `json:"installers"`
 	State       string      `json:"state"`
 	Error       string      `json:"error"`
 	Phase       string      `json:"phase"`
@@ -96,6 +104,7 @@ type App struct {
 	Args        []string    `json:"args"`
 	Candidates  []Candidate `json:"candidates"`
 	Used        int64       `json:"used"`
+	FilesUsed   int64       `json:"files_used"`
 	Created     string      `json:"created"`
 	ScannedAt   string      `json:"scanned_at"`
 	InstalledAt string      `json:"installed_at"`
@@ -122,9 +131,29 @@ func (a *App) Ref() string { return ShortcutRef(a.Key) }
 // ShortcutRef is "apps/<key>".
 func ShortcutRef(key string) string { return "apps/" + key }
 
+// Installs reports whether source is a setup: the tile's first start
+// runs an installer.
+func Installs(source string) bool {
+	return source == SourceInstaller || source == SourceInstallerArchive
+}
+
+// Unpacks reports whether source is one archive, unpacked after its
+// upload.
+func Unpacks(source string) bool { return source == SourceArchive || source == SourceInstallerArchive }
+
+// Installs reports whether the app's source is its setup.
+func (a *App) Installs() bool { return Installs(a.Source) }
+
 // Portable reports whether the app's source is a program itself, not
 // its setup.
-func (a *App) Portable() bool { return a.Source != SourceInstaller }
+func (a *App) Portable() bool { return !Installs(a.Source) }
+
+// Unpacks reports whether the app's upload is an archive.
+func (a *App) Unpacks() bool { return Unpacks(a.Source) }
+
+// Split reports whether the app's files are on another drive than its
+// root: only a setup's may be.
+func (a *App) Split() bool { return a.FilesDisk != a.Disk }
 
 // Find is the app with id, or nil.
 func (r *Record) Find(id string) *App {
@@ -160,9 +189,12 @@ func (r *Record) Retire(key string) {
 	}
 }
 
-// AddLeftover records a removed app's root, dropping the oldest beyond
-// MaxLeftovers.
+// AddLeftover records a removed app's root, once per drive and id,
+// dropping the oldest beyond MaxLeftovers.
 func (r *Record) AddLeftover(l Leftover) {
+	if slices.ContainsFunc(r.Leftovers, func(x Leftover) bool { return x.Disk == l.Disk && x.ID == l.ID }) {
+		return
+	}
 	r.Leftovers = append(r.Leftovers, l)
 	if n := len(r.Leftovers) - MaxLeftovers; n > 0 {
 		r.Leftovers = slices.Delete(r.Leftovers, 0, n)
@@ -181,6 +213,9 @@ func (r *Record) Remove(id string) bool {
 	r.Apps = slices.Delete(r.Apps, i, i+1)
 	r.Retire(a.Key)
 	r.AddLeftover(Leftover{Disk: a.Disk, UUID: a.UUID, ID: a.ID})
+	if a.Split() {
+		r.AddLeftover(Leftover{Disk: a.FilesDisk, UUID: a.FilesUUID, ID: a.ID})
+	}
 	return true
 }
 
@@ -197,6 +232,7 @@ func (r *Record) Clone() *Record {
 func (a *App) Clone() *App {
 	c := *a
 	c.Files = slices.Clone(a.Files)
+	c.Installers = slices.Clone(a.Installers)
 	c.Args = slices.Clone(a.Args)
 	c.Candidates = slices.Clone(a.Candidates)
 	for i := range c.Candidates {
@@ -221,11 +257,44 @@ func Decode(b []byte) (*Record, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, errors.New("apps.json: trailing data after the JSON object")
 	}
+	r.migrate()
 	if err := r.Validate(); err != nil {
 		return nil, fmt.Errorf("apps.json: %w", err)
 	}
 	r.normalize()
 	return r, nil
+}
+
+// sourceZip is the first apps release's name for an archive source.
+const sourceZip = "zip"
+
+// migrate reads an app of the first apps release (schema 1 too) with the
+// defaults of what it did not have: its files on its own drive, source
+// zip as archive, an installer's installers ranked from its files with
+// its installer first (docs/CONTRACTS.md "Apps", Record). The next save
+// writes the new shape.
+func (r *Record) migrate() {
+	for _, a := range r.Apps {
+		if a == nil {
+			continue
+		}
+		if a.FilesDisk == "" && a.FilesUUID == "" {
+			a.FilesDisk, a.FilesUUID = a.Disk, a.UUID
+		}
+		if a.Source == sourceZip {
+			a.Source = SourceArchive
+		}
+		if a.Source == SourceInstaller && a.Installers == nil {
+			list := RankInstallers(a.Source, a.Files)
+			if i := slices.Index(list, a.Installer); i != 0 {
+				if i > 0 {
+					list = slices.Delete(list, i, i+1)
+				}
+				list = capInstallers(append([]string{a.Installer}, list...))
+			}
+			a.Installers = list
+		}
+	}
 }
 
 // Encode checks r and gives the bytes of apps.json.
@@ -263,6 +332,9 @@ func (r *Record) normalize() {
 		}
 		if a.Files == nil {
 			a.Files = []File{}
+		}
+		if a.Installers == nil {
+			a.Installers = []string{}
 		}
 		if a.Args == nil {
 			a.Args = []string{}
@@ -412,38 +484,62 @@ func (a *App) Validate() error {
 	if err := checkDisk(a.Disk, a.UUID); err != nil {
 		return err
 	}
-	if err := CheckFiles(a.Source, a.Files, a.Installer); err != nil {
+	if err := checkDisk(a.FilesDisk, a.FilesUUID); err != nil {
+		return fmt.Errorf("files: %w", err)
+	}
+	switch {
+	case (a.FilesDisk == a.Disk) != (a.FilesUUID == a.UUID):
+		return errors.New("files_disk and files_uuid disagree with disk and uuid")
+	case a.Split() && !a.Installs():
+		return fmt.Errorf("a %s source's files are on its own drive", a.Source)
+	}
+	inst := a.Installer
+	if a.Source == SourceInstallerArchive {
+		inst = "" // found in the archive, not among its files
+	}
+	if err := CheckFiles(a.Source, a.Files, inst); err != nil {
 		return err
 	}
 	switch a.State {
 	case StateReceiving, StateReady:
 	case StateUnpacking, StateFailed:
-		if a.Source != SourceZip {
+		if !a.Unpacks() {
 			return fmt.Errorf("state %s for a %s source", a.State, a.Source)
 		}
 	default:
 		return fmt.Errorf("unknown state %q", a.State)
 	}
 	switch a.Error {
-	case "", ErrBadArchive, ErrNoSpace, ErrUnpackFailed, ErrNothingFound, ErrScanFailed:
+	case "", ErrNoSpace, ErrNothingFound, ErrScanFailed:
+	case ErrBadArchive, ErrUDFDisc, ErrMultiPart, ErrUnpackFailed:
+		if !a.Unpacks() {
+			return fmt.Errorf("error %s for a %s source", a.Error, a.Source)
+		}
+	case ErrNoInstaller:
+		if a.Source != SourceInstallerArchive || a.State != StateFailed {
+			return fmt.Errorf("error %s for a %s %s app", a.Error, a.State, a.Source)
+		}
 	default:
 		return fmt.Errorf("unknown error %q", a.Error)
 	}
 	switch a.Phase {
 	case PhaseInstall:
-		if a.Portable() {
+		if !a.Installs() {
 			return errors.New("a portable app has no install phase")
 		}
 	case PhasePlay:
 	default:
 		return fmt.Errorf("unknown phase %q", a.Phase)
 	}
+	if err := a.checkInstallers(); err != nil {
+		return err
+	}
 	if a.Target != "" {
-		if err := CheckTarget(a.Target); err != nil {
+		if err := CheckTarget(a.Target, a.Installs()); err != nil {
 			return err
 		}
 	}
-	if err := CheckWorkdir(a.Workdir); err != nil {
+	if err := CheckWorkdir(a.Workdir, a.Installs()); err != nil {
 		return err
 	}
 	if err := CheckArgs(a.Args); err != nil {
@@ -453,12 +549,15 @@ func (a *App) Validate() error {
 		return fmt.Errorf("more than %d candidates", MaxCandidates)
 	}
 	for _, c := range a.Candidates {
-		if err := c.Validate(); err != nil {
+		if err := c.validate(a.Installs()); err != nil {
 			return err
 		}
 	}
-	if a.Used < 0 {
+	switch {
+	case a.Used < 0 || a.FilesUsed < 0:
 		return errors.New("negative used")
+	case a.FilesUsed != 0 && !a.Split():
+		return errors.New("files_used without files on another drive")
 	}
 	if !validTime(a.Created) {
 		return fmt.Errorf("bad created %q", a.Created)
@@ -471,12 +570,15 @@ func (a *App) Validate() error {
 	return nil
 }
 
-// Validate checks a candidate.
-func (c Candidate) Validate() error {
-	if err := CheckTarget(c.Target); err != nil {
+// Validate checks a candidate of any app.
+func (c Candidate) Validate() error { return c.validate(false) }
+
+// validate checks a candidate of an app that installs or not.
+func (c Candidate) validate(installs bool) error {
+	if err := CheckTarget(c.Target, installs); err != nil {
 		return err
 	}
-	if err := CheckWorkdir(c.Workdir); err != nil {
+	if err := CheckWorkdir(c.Workdir, installs); err != nil {
 		return err
 	}
 	if err := CheckArgs(c.Args); err != nil {
@@ -486,7 +588,7 @@ func (c Candidate) Validate() error {
 		return err
 	}
 	switch c.From {
-	case FromStartMenu, FromDesktop, FromFiles, FromProgramFiles, FromTyped:
+	case FromStartMenu, FromDesktop, FromFiles, FromProgramFiles, FromDriveC, FromTyped:
 		return nil
 	}
 	return fmt.Errorf("unknown from %q", c.From)

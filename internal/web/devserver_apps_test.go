@@ -29,8 +29,9 @@ import (
 // demo/engine.js does the same (TestFakeEnginesAgree). Every change
 // publishes the document as apps.state.
 //
-// While the dev server runs, time moves an app on: a finished zip
-// unpacks in five steps of appTick and is then scanned, a finished
+// While the dev server runs, time moves an app on: a finished archive
+// unpacks in five steps of appTick and is then scanned (an installer's
+// archive is then ready to install from setup/setup.exe), a finished
 // program or folder is scanned, a tile started in the stream runs (an
 // installer for appInstallRun, then the scan of what it installed finds
 // one Start menu entry and the app plays; a program for appPlayRun), and
@@ -145,10 +146,19 @@ func (f *devFake) appAdd(w http.ResponseWriter, r *http.Request) any {
 	}
 	files := slices.Clone(req.Files)
 	inst := req.Installer
-	if req.Source == userapps.SourceInstaller && inst == "" {
-		var ok bool
-		if inst, ok = userapps.DefaultInstaller(files); !ok {
-			return refused(w, http.StatusBadRequest, "say which file is the installer")
+	installers := []string{}
+	if req.Source == userapps.SourceInstaller {
+		installers = userapps.RankInstallers(req.Source, files)
+		switch {
+		case inst != "" && !slices.Contains(installers, inst):
+			if err := userapps.CheckFiles(req.Source, files, inst); err != nil {
+				return refused(w, http.StatusBadRequest, err.Error())
+			}
+			return refused(w, http.StatusBadRequest, fmt.Sprintf("%q is not an installer VaporOS can run", inst))
+		case len(installers) == 0:
+			return refused(w, http.StatusBadRequest, "no installer: none of the files is an .exe or .msi VaporOS can run")
+		case inst == "":
+			inst = installers[0]
 		}
 	}
 	if err := userapps.CheckFiles(req.Source, files, inst); err != nil {
@@ -159,10 +169,24 @@ func (f *devFake) appAdd(w http.ResponseWriter, r *http.Request) any {
 	if disk == "" || place == nil {
 		return refused(w, http.StatusBadRequest, fmt.Sprintf("%q is no drive apps can go on", req.Disk))
 	}
+	filesDisk, filesPlace := disk, place
+	if req.FilesDisk != "" {
+		filesDisk = gamedrive.Normalize(req.FilesDisk)
+		if filesDisk != disk && !userapps.Installs(req.Source) {
+			return refused(w, http.StatusBadRequest, "only an installer's files may be kept on another drive")
+		}
+		if filesPlace = f.placeLocked(filesDisk); filesDisk == "" || filesPlace == nil {
+			return refused(w, http.StatusBadRequest, fmt.Sprintf("%q is no drive apps can go on", req.FilesDisk))
+		}
+	}
 	doc := f.doc("apps")
 	var total, lack float64
 	for _, fl := range files {
 		total += float64(fl.Size)
+	}
+	need := total
+	if userapps.Unpacks(req.Source) {
+		need = 2 * total
 	}
 	receiving := 0
 	for _, x := range asList(doc["apps"]) {
@@ -171,7 +195,7 @@ func (f *devFake) appAdd(w http.ResponseWriter, r *http.Request) any {
 			continue
 		}
 		receiving++
-		if m["disk"] == disk {
+		if appFilesDisk(m) == filesDisk {
 			lack += math.Max(asNum(m["bytes"])-asNum(m["received"]), 0)
 		}
 	}
@@ -181,20 +205,20 @@ func (f *devFake) appAdd(w http.ResponseWriter, r *http.Request) any {
 	case doc["proton"] != true:
 		return appRefuse(http.StatusConflict, "no-proton")
 	case place["ok"] != true:
-		return appRefuse(http.StatusConflict, "drive")
+		return fakeStatus{http.StatusConflict, map[string]any{"reason": "drive", "disk": disk}}
+	case filesPlace["ok"] != true:
+		return fakeStatus{http.StatusConflict, map[string]any{"reason": "drive", "disk": filesDisk}}
 	}
-	if need, free := total+lack, asNum(place["free"]); need > free {
-		return fakeStatus{http.StatusInsufficientStorage, map[string]any{"code": userapps.ErrNoSpace, "need": need, "free": free}}
+	if need, free := need+lack, asNum(filesPlace["free"]); need > free {
+		return fakeStatus{http.StatusInsufficientStorage, map[string]any{"code": userapps.ErrNoSpace, "need": need, "free": free, "disk": filesDisk}}
 	}
 	id := ""
 	for n := 1; id == "" || f.appLocked(id) != nil || f.appsGone[id]; n++ {
 		id = appFakeID(n)
 	}
 	phase := userapps.PhasePlay
-	if req.Source == userapps.SourceInstaller {
+	if userapps.Installs(req.Source) {
 		phase = userapps.PhaseInstall
-	} else {
-		inst = ""
 	}
 	list := []any{}
 	for _, fl := range files {
@@ -202,13 +226,15 @@ func (f *devFake) appAdd(w http.ResponseWriter, r *http.Request) any {
 	}
 	x := map[string]any{
 		"id": id, "key": id, "name": name, "kind": userapps.KindWindows, "source": req.Source, "disk": disk,
-		"drive": map[string]any{"label": asStr(place["label"]), "connected": true},
+		"drive":      map[string]any{"label": asStr(place["label"]), "connected": true},
+		"files_disk": filesDisk, "files_drive": map[string]any{"label": asStr(filesPlace["label"]), "connected": true},
 		"state": userapps.StateReceiving, "phase": phase, "error": "", "files": list, "bytes": total, "received": 0.0,
-		"installer": inst, "target": "", "workdir": "", "args": []any{}, "candidates": []any{}, "used": 0.0,
+		"installer": inst, "installers": stringsAny(installers), "target": "", "workdir": "", "args": []any{},
+		"candidates": []any{}, "used": 0.0,
 		"steam": map[string]any{"status": userapps.SteamPending}, "running": false, "job": nil,
 	}
 	doc["apps"] = append(asList(doc["apps"]), x)
-	place["free"] = math.Max(asNum(place["free"])-total, 0)
+	filesPlace["free"] = math.Max(asNum(filesPlace["free"])-total, 0)
 	f.appsChangedLocked()
 	return fakeStatus{http.StatusCreated, x}
 }
@@ -261,7 +287,7 @@ func (f *devFake) appChunk(w http.ResponseWriter, r *http.Request) any {
 		return refused(w, http.StatusBadRequest, "these bytes go past the file's size")
 	case len(buf) == 0:
 		return map[string]any{"received": got}
-	case asObj(x["drive"])["connected"] != true:
+	case asObj(appFilesDrive(x))["connected"] != true:
 		return appRefuse(http.StatusConflict, userapps.CodeNotConnected)
 	}
 	got += float64(len(buf))
@@ -291,11 +317,11 @@ func (f *devFake) appFinish(w http.ResponseWriter, r *http.Request) any {
 	if asNum(x["used"]) == 0 {
 		x["used"] = x["bytes"] // the uploads' bytes until a scan counts them all
 	}
-	switch x["source"] {
-	case userapps.SourceZip:
+	switch src := asStr(x["source"]); {
+	case userapps.Unpacks(src):
 		x["state"], x["job"] = userapps.StateUnpacking, map[string]any{"kind": "unpack"}
 		f.appLaterLocked("unpack", id, appTick)
-	case userapps.SourceExe, userapps.SourceFolder:
+	case !userapps.Installs(src):
 		x["job"] = map[string]any{"kind": "scan"}
 		f.appLaterLocked("scan", id, appTick)
 	}
@@ -323,8 +349,21 @@ func (f *devFake) appChange(w http.ResponseWriter, r *http.Request) any {
 		}
 		y["name"] = name
 	}
-	if (req.Target != nil || req.Workdir != nil || req.Args != nil) && x["state"] != userapps.StateReady {
+	installs := appInstalls(x)
+	if req.Installer != nil && !installs {
+		return refused(w, http.StatusBadRequest, fmt.Sprintf("installer: %s has no installer", asStr(x["name"])))
+	}
+	if req.Phase != nil && *req.Phase == userapps.PhaseInstall && !installs {
+		return refused(w, http.StatusBadRequest, "phase: only an installer runs again")
+	}
+	if (req.Target != nil || req.Workdir != nil || req.Args != nil || req.Installer != nil || req.Phase != nil) && x["state"] != userapps.StateReady {
 		return appRefuse(http.StatusConflict, "not-ready")
+	}
+	if req.Installer != nil {
+		if !slices.Contains(asList(x["installers"]), any(*req.Installer)) {
+			return refused(w, http.StatusBadRequest, fmt.Sprintf("installer: %q is none of its installers", *req.Installer))
+		}
+		y["installer"] = *req.Installer
 	}
 	if req.Target != nil {
 		t := *req.Target
@@ -344,7 +383,7 @@ func (f *devFake) appChange(w http.ResponseWriter, r *http.Request) any {
 				y["args"] = deepCopyJSON(cand["args"])
 			}
 		default:
-			if err := userapps.CheckTarget(t); err != nil {
+			if err := userapps.CheckTarget(t, installs); err != nil {
 				return refused(w, http.StatusBadRequest, "target: "+err.Error())
 			}
 			y["target"], y["workdir"], y["error"] = t, path.Dir(t), ""
@@ -354,7 +393,7 @@ func (f *devFake) appChange(w http.ResponseWriter, r *http.Request) any {
 		}
 	}
 	if req.Workdir != nil {
-		if err := userapps.CheckWorkdir(*req.Workdir); err != nil {
+		if err := userapps.CheckWorkdir(*req.Workdir, installs); err != nil {
 			return refused(w, http.StatusBadRequest, "workdir: "+err.Error())
 		}
 		y["workdir"] = *req.Workdir
@@ -372,7 +411,7 @@ func (f *devFake) appChange(w http.ResponseWriter, r *http.Request) any {
 	if req.Phase != nil {
 		switch *req.Phase {
 		case userapps.PhaseInstall:
-			if x["source"] != userapps.SourceInstaller {
+			if !installs {
 				return refused(w, http.StatusBadRequest, "phase: only an installer runs again")
 			}
 			y["phase"], y["error"] = userapps.PhaseInstall, ""
@@ -412,7 +451,7 @@ func (f *devFake) appScan(w http.ResponseWriter, r *http.Request) any {
 	cands := asList(x["candidates"])
 	if len(cands) == 0 {
 		switch {
-		case x["source"] != userapps.SourceInstaller:
+		case !appInstalls(x):
 			cands = appPortableCandidates(x)
 		case x["phase"] == userapps.PhasePlay:
 			cands = appInstalledCandidates(x)
@@ -420,7 +459,7 @@ func (f *devFake) appScan(w http.ResponseWriter, r *http.Request) any {
 	}
 	x["candidates"] = cands
 	if x["target"] == "" && x["phase"] == userapps.PhasePlay {
-		appAutoPick(x, cands, x["source"] == userapps.SourceInstaller)
+		appAutoPick(x, cands, appInstalls(x))
 	}
 	x["error"] = ""
 	if len(cands) == 0 {
@@ -491,7 +530,7 @@ func (f *devFake) appRemove(w http.ResponseWriter, r *http.Request) any {
 	}
 	doc := f.doc("apps")
 	doc["apps"] = slices.DeleteFunc(asList(doc["apps"]), func(v any) bool { return asStr(asObj(v)["id"]) == id })
-	if p := f.placeLocked(asStr(x["disk"])); p != nil {
+	if p := f.placeLocked(appFilesDisk(x)); p != nil {
 		p["free"] = asNum(p["free"]) + math.Max(asNum(x["used"]), asNum(x["received"]))
 	}
 	f.appsGone[id] = true
@@ -566,10 +605,15 @@ func (f *devFake) appStepLocked(kind, id string) {
 		total := math.Max(asNum(job["total"]), 2*asNum(x["bytes"]))
 		done := math.Min(total, asNum(job["bytes"])+math.Ceil(total/appUnpackStep))
 		x["job"] = map[string]any{"kind": "unpack", "bytes": done, "total": total}
-		if done >= total {
+		switch {
+		case done >= total && x["source"] == userapps.SourceInstallerArchive:
+			// An installer's archive: ready to install, nothing scanned.
+			x["state"], x["job"], x["used"] = userapps.StateReady, nil, 2*asNum(x["bytes"])
+			x["installers"], x["installer"] = []any{appSetupInstaller}, appSetupInstaller
+		case done >= total:
 			x["state"], x["job"] = userapps.StateReady, map[string]any{"kind": "scan"}
 			f.appLaterLocked("scan", id, appTick)
-		} else {
+		default:
 			f.appLaterLocked("unpack", id, appTick)
 		}
 	case "scan":
@@ -577,7 +621,7 @@ func (f *devFake) appStepLocked(kind, id string) {
 			return
 		}
 		x["job"] = nil
-		if x["source"] == userapps.SourceInstaller {
+		if appInstalls(x) {
 			cands := appInstalledCandidates(x)
 			x["candidates"], x["used"] = cands, 3*asNum(x["bytes"])
 			if len(cands) == 0 {
@@ -592,7 +636,7 @@ func (f *devFake) appStepLocked(kind, id string) {
 		}
 		cands := appPortableCandidates(x)
 		x["candidates"], x["used"], x["error"] = cands, asNum(x["bytes"]), ""
-		if x["source"] == userapps.SourceZip {
+		if x["source"] == userapps.SourceArchive {
 			x["used"] = 2 * asNum(x["bytes"])
 		}
 		if len(cands) == 0 {
@@ -659,10 +703,34 @@ func appAutoPick(x map[string]any, cands []any, installed bool) {
 	}
 }
 
+// appSetupInstaller is the installer the fake's unpack of an installer's
+// archive finds.
+const appSetupInstaller = "setup/setup.exe"
+
+func appInstalls(x map[string]any) bool { return userapps.Installs(asStr(x["source"])) }
+
+// appFilesDisk and appFilesDrive are x's files place, its place in a
+// document from before files_disk.
+func appFilesDisk(x map[string]any) string {
+	if d := asStr(x["files_disk"]); d != "" {
+		return d
+	}
+	return asStr(x["disk"])
+}
+
+func appFilesDrive(x map[string]any) any {
+	if d, ok := x["files_drive"]; ok {
+		return d
+	}
+	return x["drive"]
+}
+
 // appExcluded is a program a scan never offers (userapps' scan filters).
 func appExcluded(p string) bool {
 	b := strings.ToLower(path.Base(p))
-	for _, pre := range []string{"unins", "uninstall", "vcredist", "vc_redist", "dxsetup", "dotnet", "ue4prereqsetup"} {
+	for _, pre := range []string{"unins", "uninstall", "vcredist", "vc_redist", "dxsetup", "dotnet", "ue4prereqsetup",
+		"dxwebsetup", "directx", "oalinst", "physx", "ueprereqsetup", "windowsdesktop-runtime", "ndp4",
+		"easyanticheat", "beservice", "crashreportclient", "crashpad_handler"} {
 		if strings.HasPrefix(b, pre) {
 			return true
 		}
@@ -675,11 +743,11 @@ func appCandidate(target, label, from string) map[string]any {
 }
 
 // appPortableCandidates is what a scan of a portable app finds: its .exe
-// files (a zip's: one named for it in its folder).
+// files (an archive's: one named for it in its folder).
 func appPortableCandidates(x map[string]any) []any {
 	out := []any{}
 	files := asList(x["files"])
-	if x["source"] == userapps.SourceZip && len(files) == 1 {
+	if x["source"] == userapps.SourceArchive && len(files) == 1 {
 		dir := strings.TrimSuffix(asStr(asObj(files[0])["path"]), path.Ext(asStr(asObj(files[0])["path"])))
 		return append(out, appCandidate("files/"+dir+"/"+dir+".exe", dir, userapps.FromFiles))
 	}
@@ -772,7 +840,7 @@ func TestFakeApps(t *testing.T) {
 	}
 	free := asNum(f.placeLocked("/var")["free"])
 
-	code, x := appCall(t, f, hs["POST /apps"], "POST", "/api/v1/apps", `{"name":"  Game ","source":"zip","disk":"/state","files":[{"path":"Game.zip","size":10}]}`)
+	code, x := appCall(t, f, hs["POST /apps"], "POST", "/api/v1/apps", `{"name":"  Game ","source":"archive","disk":"/state","files":[{"path":"Game.zip","size":10}]}`)
 	if code != http.StatusCreated || x["id"] != "anewaaaaaab" || x["key"] != "anewaaaaaab" || x["name"] != "Game" || x["disk"] != "/var" ||
 		x["state"] != "receiving" || asObj(x["steam"])["status"] != "pending" {
 		t.Fatalf("add: %d %v", code, x)

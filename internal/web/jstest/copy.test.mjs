@@ -51,7 +51,7 @@ test('confirms: danger ones say so, placeholders fill', () => {
   assert.equal(c.body, 'Version 20260929.143000 starts after the restart. Streams in progress stop.');
   assert.equal(confirmCopy('rollback-now', { v: '1' }).cancel, 'Later');
   assert.equal(confirmCopy('reboot-stream', { client: 'Living room TV' }).body, 'The stream to Living room TV stops. VaporOS is back in about a minute.');
-  for (const id of Object.keys(CONFIRMS)) assert.ok(!/<\w+>/.test(confirmCopy(id, { v: 1, name: 1, label: 1, new: 1, port: 1, old: 1, client: 1, drive: 1, size: 1 }).body), id);
+  for (const id of Object.keys(CONFIRMS)) assert.ok(!/<\w+>/.test(confirmCopy(id, { v: 1, name: 1, label: 1, new: 1, port: 1, old: 1, client: 1, drive: 1, files: 1, size: 1 }).body), id);
   assert.throws(() => confirmCopy('nope'));
 });
 

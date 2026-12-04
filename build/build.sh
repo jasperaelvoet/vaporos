@@ -500,7 +500,7 @@ check_image() {
     [[ $(readlink "$m/usr/lib/systemd/system-generators/vos-generator") == /usr/bin/vos ]] ||
         problem "the vos-generator symlink is missing"
     [[ $(stat -c %a "$m/usr/lib/vos/vos-firewall") == 755 ]] || problem "vos-firewall is not executable"
-    for bin in jq nft gamescope steam sunshine seatd modetest; do
+    for bin in jq nft gamescope steam sunshine seatd modetest bsdtar; do
         [[ -x $m/usr/bin/$bin ]] || problem "/usr/bin/$bin is missing"
     done
 

@@ -1,0 +1,205 @@
+{
+  "description": "Two installers kept on a USB stick that isn't connected: Disco Elysium can't install until it is, while The Witcher 3, installed already, still plays.",
+  "patch": {
+    "apps": {
+      "apps": [
+        {
+          "id": "aq3x7kd2mwp",
+          "key": "aq3x7kd2mwp",
+          "name": "Heroes of Might and Magic 3",
+          "kind": "windows",
+          "source": "installer",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "files_disk": "/var",
+          "files_drive": {
+            "label": "",
+            "connected": true
+          },
+          "state": "ready",
+          "phase": "play",
+          "error": "",
+          "files": [
+            {
+              "path": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe",
+              "size": 1546824,
+              "received": 1546824
+            },
+            {
+              "path": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740)-1.bin",
+              "size": 1021315072,
+              "received": 1021315072
+            }
+          ],
+          "bytes": 1022861896,
+          "received": 1022861896,
+          "installer": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe",
+          "installers": [
+            "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe"
+          ],
+          "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe",
+          "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
+          "args": [],
+          "candidates": [
+            {
+              "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe",
+              "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
+              "args": [],
+              "label": "Heroes of Might and Magic 3 Complete",
+              "from": "start-menu"
+            },
+            {
+              "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/HD_Launcher.exe",
+              "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
+              "args": [],
+              "label": "HoMM 3 HD Launcher",
+              "from": "desktop"
+            }
+          ],
+          "used": 2318000000,
+          "steam": {
+            "status": "added",
+            "gameid": "15272261147437301760"
+          },
+          "running": false,
+          "job": null
+        },
+        {
+          "id": "adsc5lysm2q",
+          "key": "adsc5lysm2q",
+          "name": "Disco Elysium",
+          "kind": "windows",
+          "source": "installer",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "files_disk": "/var/mnt/USB",
+          "files_drive": {
+            "label": "USB",
+            "connected": false
+          },
+          "state": "ready",
+          "phase": "install",
+          "error": "",
+          "files": [
+            {
+              "path": "setup_disco_elysium_the_final_cut_d7f8e4c5_(64bit)_(47591).exe",
+              "size": 3412224,
+              "received": 3412224
+            },
+            {
+              "path": "setup_disco_elysium_the_final_cut_d7f8e4c5_(64bit)_(47591)-1.bin",
+              "size": 4293918720,
+              "received": 4293918720
+            }
+          ],
+          "bytes": 4297330944,
+          "received": 4297330944,
+          "installer": "setup_disco_elysium_the_final_cut_d7f8e4c5_(64bit)_(47591).exe",
+          "installers": [
+            "setup_disco_elysium_the_final_cut_d7f8e4c5_(64bit)_(47591).exe"
+          ],
+          "target": "",
+          "workdir": "",
+          "args": [],
+          "candidates": [],
+          "used": 4297330944,
+          "steam": {
+            "status": "added",
+            "gameid": "11997125838643396608"
+          },
+          "running": false,
+          "job": null
+        },
+        {
+          "id": "awtch3gog4r",
+          "key": "awtch3gog4r",
+          "name": "The Witcher 3: Wild Hunt",
+          "kind": "windows",
+          "source": "installer",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "files_disk": "/var/mnt/USB",
+          "files_drive": {
+            "label": "USB",
+            "connected": false
+          },
+          "state": "ready",
+          "phase": "play",
+          "error": "",
+          "files": [
+            {
+              "path": "setup_the_witcher_3_wild_hunt_(123).exe",
+              "size": 5000000,
+              "received": 5000000
+            },
+            {
+              "path": "setup_the_witcher_3_wild_hunt_(123)-1.bin",
+              "size": 4000000000,
+              "received": 4000000000
+            }
+          ],
+          "bytes": 4005000000,
+          "received": 4005000000,
+          "installer": "setup_the_witcher_3_wild_hunt_(123).exe",
+          "installers": [
+            "setup_the_witcher_3_wild_hunt_(123).exe"
+          ],
+          "target": "pfx/drive_c/GOG Games/The Witcher 3 Wild Hunt/bin/x64/witcher3.exe",
+          "workdir": "pfx/drive_c/GOG Games/The Witcher 3 Wild Hunt/bin/x64",
+          "args": [],
+          "candidates": [
+            {
+              "target": "pfx/drive_c/GOG Games/The Witcher 3 Wild Hunt/bin/x64/witcher3.exe",
+              "workdir": "pfx/drive_c/GOG Games/The Witcher 3 Wild Hunt/bin/x64",
+              "args": [],
+              "label": "The Witcher 3: Wild Hunt",
+              "from": "start-menu"
+            }
+          ],
+          "used": 52000000000,
+          "steam": {
+            "status": "added",
+            "gameid": "13152636517039996928"
+          },
+          "running": false,
+          "job": null
+        }
+      ],
+      "places": [
+        {
+          "disk": "/var",
+          "label": "",
+          "free": 609852516352,
+          "ok": true
+        },
+        {
+          "disk": "/var/mnt/Games",
+          "label": "Games",
+          "free": 418926258176,
+          "ok": true
+        },
+        {
+          "disk": "/var/mnt/USB",
+          "label": "USB",
+          "free": 0,
+          "ok": false,
+          "reason": "drive-not-connected"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "hero": "ready",
+    "restart": [],
+    "cards": []
+  }
+}

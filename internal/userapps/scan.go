@@ -22,6 +22,12 @@ var maxScanEntries = 20000
 
 const maxScanDepth = 12
 
+// drive-c's own bounds, counted from pfx/drive_c; tests lower the
+// entries.
+var maxDriveCEntries = 10000
+
+const maxDriveCDepth = 8
+
 // ScanCandidate is a program a scan found. New: it (its .lnk for a
 // shortcut) was modified after .vaporos/installing, so the install run
 // made it.
@@ -78,6 +84,10 @@ type scanSource struct {
 	lnk      bool
 	portable bool     // only for a portable app
 	skipTop  []string // folders (lower case) right below each dir it never opens
+	// own: a budget of its own (maxDriveCEntries, maxDriveCDepth), on the
+	// root's filesystem only, the shallowest program of each top folder
+	// first.
+	own bool
 }
 
 // wineStubDirs are the folders right below Program Files and Program Files
@@ -99,13 +109,23 @@ var scanSources = []scanSource{
 		"pfx/drive_c/Program Files",
 		"pfx/drive_c/Program Files (x86)",
 	}},
+	// C:\Games\ (FitGirl's) and C:\GOG Games\ (GOG's): the other top
+	// folders of drive C.
+	{from: FromDriveC, own: true, dirs: []string{"pfx/drive_c"},
+		skipTop: []string{"windows", "users", "programdata", "program files", "program files (x86)"}},
 }
 
 // excludedPrefixes and excludedParts are names (case aside) a scan
 // never offers: uninstallers, runtimes' setups and crash reporters.
 var (
-	excludedPrefixes = []string{"unins", "uninstall", "vcredist", "vc_redist", "dxsetup", "dotnet", "ue4prereqsetup"}
-	excludedParts    = []string{"crashhandler"}
+	excludedPrefixes = []string{"unins", "uninstall", "vcredist", "vc_redist", "dxsetup", "dotnet", "ue4prereqsetup",
+		"dxwebsetup", "directx", "oalinst", "physx", "ueprereqsetup", "windowsdesktop-runtime", "ndp4",
+		"easyanticheat", "beservice", "crashreportclient", "crashpad_handler"}
+	excludedParts = []string{"crashhandler"}
+	// redistDirs are folders (lower case) a scan for programs never
+	// opens: runtimes' setups and anti-cheat services.
+	redistDirs = []string{"_redist", "_commonredist", "redist", "redistributables", "directx", "__installer",
+		"easyanticheat", "battleye"}
 )
 
 func excludedName(name string) bool {
@@ -128,15 +148,26 @@ type scanner struct {
 	app    *App
 	root   string
 	rootfd int
-	left   int   // entries still to look at
-	since  int64 // .vaporos/installing's mtime in ns, 0 without one
+	dev    uint64 // the root's filesystem
+	left   int    // entries still to look at
+	since  int64  // .vaporos/installing's mtime in ns, 0 without one
 	found  []scanFound
 }
 
 type scanFound struct {
 	c    ScanCandidate
 	rank int
+	sub  int    // within a rank: 0 first (drive-c's shallowest of a top folder)
 	src  string // the .lnk's or the program's path, for the order
+}
+
+// walkOpts bound one walk.
+type walkOpts struct {
+	left     *int     // entries still to look at
+	depth    int      // folders down at most
+	skipTop  []string // folders (lower case) right below the start it never opens
+	skipDirs []string // folders (lower case) at any depth it never opens
+	dev      uint64   // a folder on another filesystem is not opened (0: any)
 }
 
 // scan looks for the programs in the app's root, as vapor.
@@ -147,6 +178,10 @@ func scan(ctx context.Context, a *App, p gamedrive.Place) (ScanResult, error) {
 	}
 	defer unix.Close(fd)
 	s := &scanner{ctx: ctx, app: a, root: p.Dir(), rootfd: fd, left: maxScanEntries}
+	var rst unix.Stat_t
+	if err := unix.Fstat(fd, &rst); err == nil {
+		s.dev = uint64(rst.Dev)
+	}
 	if parts, st, err := resolveFold(fd, strings.Split(InstallingRel, "/")); err == nil && len(parts) > 0 && isRegStat(&st) {
 		s.since = mtimeNanos(&st)
 	}
@@ -155,7 +190,7 @@ func scan(ctx context.Context, a *App, p gamedrive.Place) (ScanResult, error) {
 			continue
 		}
 		for _, d := range src.dirs {
-			if ctx.Err() != nil || s.left <= 0 {
+			if ctx.Err() != nil || (s.left <= 0 && !src.own) {
 				break
 			}
 			s.source(rank, src, d)
@@ -181,7 +216,16 @@ func (s *scanner) source(rank int, src scanSource, dir string) {
 		return
 	}
 	defer unix.Close(fd)
-	s.walk(fd, path.Join(parts...), src.skipTop, func(dfd int, rel, name string, st *unix.Stat_t) {
+	o := walkOpts{left: &s.left, depth: maxScanDepth, skipTop: src.skipTop}
+	if !src.lnk {
+		o.skipDirs = redistDirs
+	}
+	if src.own {
+		left := maxDriveCEntries
+		o.left, o.depth, o.dev = &left, maxDriveCDepth, s.dev
+	}
+	start := len(s.found)
+	s.walk(fd, path.Join(parts...), o, func(dfd int, rel, name string, st *unix.Stat_t) {
 		switch {
 		case src.lnk && hasSuffixFold(name, ".lnk"):
 			s.link(rank, src.from, dfd, rel, name, st)
@@ -189,22 +233,50 @@ func (s *scanner) source(rank int, src scanSource, dir string) {
 			s.program(rank, src.from, rel, st)
 		}
 	})
+	if src.own {
+		shallowestFirst(s.found[start:], path.Join(parts...))
+	}
+}
+
+// shallowestFirst marks, among programs found below dir, each but the
+// shallowest of its top folder as ranking after them.
+func shallowestFirst(found []scanFound, dir string) {
+	top := func(f scanFound) (string, int) {
+		rel := strings.TrimPrefix(f.c.Target, dir+"/")
+		first, _, _ := strings.Cut(rel, "/")
+		if !strings.Contains(rel, "/") {
+			first = ""
+		}
+		return foldKey(first), strings.Count(rel, "/")
+	}
+	least := map[string]int{}
+	for _, f := range found {
+		k, d := top(f)
+		if m, ok := least[k]; !ok || d < m {
+			least[k] = d
+		}
+	}
+	for i := range found {
+		if k, d := top(found[i]); d > least[k] {
+			found[i].sub = 1
+		}
+	}
 }
 
 // walk calls visit for each regular file below dfd (whose path in the
 // root is rel), level by level and in each folder its files before its
 // folders, so a large data folder does not use up the budget before the
-// programs beside it; at most maxScanDepth folders down, dot names and
-// the folders skipTop names (case aside) right below dfd left out. Each
-// queued folder is opened again from dfd, one component at a time
-// without following a symlink.
-func (s *scanner) walk(dfd int, rel string, skipTop []string, visit func(dfd int, rel, name string, st *unix.Stat_t)) {
+// programs beside it; at most o.depth folders down, dot names, the
+// folders o.skipTop names (case aside) right below dfd and those
+// o.skipDirs names anywhere left out. Each queued folder is opened again
+// from dfd, one component at a time without following a symlink.
+func (s *scanner) walk(dfd int, rel string, o walkOpts, visit func(dfd int, rel, name string, st *unix.Stat_t)) {
 	type dir struct {
 		sub   string // below dfd, "" for dfd itself
 		depth int
 	}
 	queue := []dir{{"", 0}}
-	for len(queue) > 0 && s.left > 0 && s.ctx.Err() == nil {
+	for len(queue) > 0 && *o.left > 0 && s.ctx.Err() == nil {
 		d := queue[0]
 		queue = queue[1:]
 		fd := dfd
@@ -214,11 +286,11 @@ func (s *scanner) walk(dfd int, rel string, skipTop []string, visit func(dfd int
 				continue
 			}
 		}
-		names, _ := readNamesAt(fd, s.left)
+		names, _ := readNamesAt(fd, *o.left)
 		slices.Sort(names)
 		var subs []string
 		for _, n := range names {
-			if s.left--; s.left < 0 || s.ctx.Err() != nil {
+			if *o.left--; *o.left < 0 || s.ctx.Err() != nil {
 				break
 			}
 			if strings.HasPrefix(n, ".") {
@@ -231,8 +303,10 @@ func (s *scanner) walk(dfd int, rel string, skipTop []string, visit func(dfd int
 			switch {
 			case isRegStat(&st):
 				visit(fd, path.Join(rel, d.sub, n), n, &st)
-			case isDirStat(&st) && d.depth < maxScanDepth:
-				if d.depth == 0 && slices.Contains(skipTop, strings.ToLower(n)) {
+			case isDirStat(&st) && d.depth < o.depth:
+				l := strings.ToLower(n)
+				if (d.depth == 0 && slices.Contains(o.skipTop, l)) || slices.Contains(o.skipDirs, l) ||
+					(o.dev != 0 && uint64(st.Dev) != o.dev) {
 					continue
 				}
 				subs = append(subs, path.Join(d.sub, n))
@@ -312,10 +386,8 @@ func (s *scanner) link(rank int, from string, dfd int, rel, name string, st *uni
 
 // offer keeps c unless a rule leaves it out.
 func (s *scanner) offer(rank int, src string, c ScanCandidate) {
-	if excludedName(path.Base(c.Target)) || c.Validate() != nil {
-		return
-	}
-	if !s.app.Portable() && foldKey(c.Target) == foldKey(path.Join("files", s.app.Installer)) {
+	// A setup's own files/ is never what it installed.
+	if excludedName(path.Base(c.Target)) || c.validate(s.app.Installs()) != nil {
 		return
 	}
 	s.found = append(s.found, scanFound{c: c, rank: rank, src: src})
@@ -330,6 +402,8 @@ func (s *scanner) ranked() []ScanCandidate {
 		switch {
 		case a.rank != b.rank:
 			return a.rank - b.rank
+		case a.sub != b.sub:
+			return a.sub - b.sub
 		case a.c.New != b.c.New:
 			if a.c.New {
 				return -1
@@ -512,9 +586,10 @@ func countUsed(ctx context.Context, fd int) (int64, bool) {
 	return total + st.Blocks*512, true
 }
 
-// checkProgram judges one program a person typed, relative to the root.
-func checkProgram(p gamedrive.Place, rel string) (*Candidate, error) {
-	if err := CheckTarget(rel); err != nil {
+// checkProgram judges one program a person typed, relative to the root
+// (a setup's never in files/).
+func checkProgram(p gamedrive.Place, rel string, installs bool) (*Candidate, error) {
+	if err := CheckTarget(rel, installs); err != nil {
 		return nil, jobFail(CodeNotAProgram, "%v", err)
 	}
 	fd, err := openPlaceDir(p)
@@ -531,7 +606,7 @@ func checkProgram(p gamedrive.Place, rel string) (*Candidate, error) {
 	}
 	target := path.Join(parts...)
 	c := &Candidate{Target: target, Workdir: path.Dir(target), Args: []string{}, Label: labelOf(path.Base(target), ".exe"), From: FromTyped}
-	if err := c.Validate(); err != nil {
+	if err := c.validate(installs); err != nil {
 		return nil, jobFail(CodeNotAProgram, "%v", err)
 	}
 	return c, nil

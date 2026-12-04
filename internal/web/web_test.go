@@ -623,9 +623,12 @@ const (
 	// page, add and program sheets, words (apps-words.js) and stylesheet are
 	// about 62 kB raw (19 kB gzipped), only on that page; 6 kB more for
 	// its focus keeping, finish retries, and the words of a refused path,
-	// an unreadable file and the rollback with apps.
-	budgetTotalRaw = 848_000 // every embedded static file of every set (fonts included), until the legacy UI is deleted
-	budgetNextRaw  = 606_000 // the next set's own files (static/app.css, static/pages/, static/js/)
+	// an unreadable file and the rollback with apps. Both took 11 kB more
+	// when Apps took installers in folders and archives and on a drive of
+	// their own: the add sheet's rules moved to apps-files.js (ranking,
+	// repack names, archives), the installer sheet and the two drives.
+	budgetTotalRaw = 859_000 // every embedded static file of every set (fonts included), until the legacy UI is deleted
+	budgetNextRaw  = 617_000 // the next set's own files (static/app.css, static/pages/, static/js/)
 
 	// The next set (ARCH §3.3): what one page needs before it can paint and
 	// work, as served. Re-baselined when the page stylesheets and the web
@@ -643,7 +646,7 @@ const (
 	budgetCSSGz      = 14_000 // app.css as served: the shell, the tokens and the font faces
 	budgetPageCSSGz  = 4_000  // each static/pages/<page>.css as served
 	budgetModuleRaw  = 24_000 // any single module, before gzip
-	budgetLazyGz     = 38_000 // a page's on-demand import() modules together: 30,000 until the heat fields became canvases, whose painter (ui/thermal.js and heatmap.js, 6.5 kB) the PIN pad and the scene can load on any page; 37,000 until System › Apps added its error words and confirms (0.7 kB, which any page may load) and its two sheets
+	budgetLazyGz     = 43_500 // a page's on-demand import() modules together: 30,000 until the heat fields became canvases, whose painter (ui/thermal.js and heatmap.js, 6.5 kB) the PIN pad and the scene can load on any page; 37,000 until System › Apps added its error words and confirms (0.7 kB, which any page may load) and its two sheets; 38,000 until the add sheet's rules left apps-words.js for apps-files.js, which only the sheets load (3.5 kB gzipped the page no longer needs to paint), and Apps took installers in folders and archives, the installer sheet and a second drive
 )
 
 func TestAssetBudget(t *testing.T) {
@@ -1176,7 +1179,7 @@ func TestHeadScript(t *testing.T) {
 
 // pureModules touch no DOM, storage, location or network, and import only
 // each other, so jstest runs them under Node.
-var pureModules = []string{"js/fmt.js", "js/validate.js", "js/state.js", "js/summary.js", "js/copy.js", "js/confirms.js", "js/messages.js", "js/heatmap.js", "js/ext.js", "js/apps-words.js", "js/pages/devices-scale.js"}
+var pureModules = []string{"js/fmt.js", "js/validate.js", "js/state.js", "js/summary.js", "js/copy.js", "js/confirms.js", "js/messages.js", "js/heatmap.js", "js/ext.js", "js/apps-words.js", "js/apps-files.js", "js/pages/devices-scale.js"}
 
 func TestPureModules(t *testing.T) {
 	impure := regexp.MustCompile(`\b(?:document|window|localStorage|sessionStorage|location|navigator|EventSource)\b|\bfetch\(`)

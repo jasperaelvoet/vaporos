@@ -1,0 +1,3 @@
+The archives here are libarchive's test fixtures (libarchive/test/*.uu at
+tag v3.7.4, https://github.com/libarchive/libarchive), uudecoded and kept
+under their own names. They are under libarchive's licence, in COPYING.

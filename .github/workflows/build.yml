@@ -113,6 +113,22 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      # bsdtar for internal/userapps' archive tests, which fail without it
+      # under CI=true.
+      - name: Install bsdtar
+        run: |
+          for try in 1 2 3; do
+            if sudo apt-get update -qq &&
+               sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                 libarchive-tools >/dev/null; then
+              break
+            fi
+            [ "$try" -lt 3 ] || exit 1
+            echo "apt-get failed; trying again in 20 s"
+            sleep 20
+          done
+          bsdtar --version
+
       - name: go test
         run: go test -race ./...
 

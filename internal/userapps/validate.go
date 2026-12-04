@@ -1,10 +1,13 @@
 package userapps
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -31,7 +34,19 @@ const (
 	MaxRetired        = 4096
 	MaxLeftovers      = 256
 	MaxKeyN           = 999
+	// MaxInstallers and MaxInstallersBytes bound an app's installers.
+	MaxInstallers      = 50
+	MaxInstallersBytes = 16 << 10
+	// MaxSetupDepth is how deep an installer inside an archive may be:
+	// setup/, 6 folders and the file.
+	MaxSetupDepth = 8
 )
+
+// setupDir is the folder below files/ an installer's archive unpacks to.
+const setupDir = "setup"
+
+// ErrMultiPartText is the refusal of an archive in parts.
+const ErrMultiPartText = "VaporOS takes an archive in one file. Unpack it on your computer and add the folder instead."
 
 var (
 	idRe  = regexp.MustCompile(`^a[a-z2-7]{10}$`)
@@ -39,6 +54,14 @@ var (
 	// installerRe is what cmd's command line takes unquoted: no %, &, ^,
 	// comma or semicolon.
 	installerRe = regexp.MustCompile(`^[A-Za-z0-9 ._()+\[\]~'-]{1,128}$`)
+	// partRes are the names of an archive's second and later parts.
+	partRes = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)\.part0*([2-9]|[1-9]\d+)\.rar$`),
+		regexp.MustCompile(`(?i)\.r\d\d$`),
+		regexp.MustCompile(`(?i)\.\d{3}$`),
+		regexp.MustCompile(`(?i)\.z\d\d$`),
+	}
+	binPartRe = regexp.MustCompile(`^(.+)-\d+\.bin$`)
 )
 
 // ValidID reports whether s is an app id.
@@ -166,9 +189,42 @@ func IsExe(p string) bool { return hasSuffixFold(p, ".exe") }
 // IsZip reports whether p names a .zip, case aside.
 func IsZip(p string) bool { return hasSuffixFold(p, ".zip") }
 
+// archiveExts are the archives an app's upload may be, as Go and bsdtar
+// read them.
+var archiveExts = []string{".zip", ".7z", ".rar", ".iso"}
+
+// IsArchive reports whether p names a .zip, .7z, .rar or .iso, case
+// aside.
+func IsArchive(p string) bool { return archiveExt(p) != "" }
+
+// archiveExt is p's archive extension in lower case, "" for none.
+func archiveExt(p string) string {
+	for _, e := range archiveExts {
+		if hasSuffixFold(p, e) {
+			return e
+		}
+	}
+	return ""
+}
+
+// IsMultiPart reports whether name is one part of an archive in several
+// files, other than the first of a .partN.rar set.
+func IsMultiPart(name string) bool {
+	for _, re := range partRes {
+		if re.MatchString(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// underFiles says p is files/ or in it.
+func underFiles(p string) bool { return p == filesDir || strings.HasPrefix(p, filesDir+"/") }
+
 // CheckTarget checks a program the tile may start: an .exe relative to
-// the root, under pfx/drive_c/ (outside Wine's own windows/) or files/.
-func CheckTarget(p string) error {
+// the root, under pfx/drive_c/ (outside Wine's own windows/) or files/;
+// a setup's (installs) never under files/, which holds the setup.
+func CheckTarget(p string, installs bool) error {
 	if err := checkRel(p, MaxTargetDepth); err != nil {
 		return err
 	}
@@ -180,15 +236,20 @@ func CheckTarget(p string) error {
 		return fmt.Errorf("%q is part of Wine", p)
 	case !strings.HasPrefix(p, "pfx/drive_c/") && !strings.HasPrefix(p, "files/"):
 		return fmt.Errorf("%q is not under pfx/drive_c/ or files/", p)
+	case installs && underFiles(p):
+		return fmt.Errorf("%q is part of the setup, not what it installed", p)
 	}
 	return nil
 }
 
 // CheckWorkdir checks the folder a program starts in, relative to the
-// root; "" is the program's own folder.
-func CheckWorkdir(p string) error {
+// root; "" is the program's own folder. A setup's is never files/.
+func CheckWorkdir(p string, installs bool) error {
 	if p == "" {
 		return nil
+	}
+	if installs && underFiles(p) {
+		return fmt.Errorf("%q is part of the setup, not what it installed", p)
 	}
 	return checkRel(p, MaxTargetDepth)
 }
@@ -264,9 +325,9 @@ func CheckFiles(source string, files []File, installer string) error {
 		if len(files) != 1 || exes != 1 {
 			return errors.New("an .exe source is one .exe")
 		}
-	case SourceZip:
-		if len(files) != 1 || !IsZip(files[0].Path) {
-			return errors.New("a zip source is one .zip")
+	case SourceArchive, SourceInstallerArchive:
+		if err := checkArchive(source, files); err != nil {
+			return err
 		}
 	case SourceFolder:
 		if exes == 0 {
@@ -281,6 +342,26 @@ func CheckFiles(source string, files []File, installer string) error {
 	return nil
 }
 
+// checkArchive checks an archive source's one file: at the top, a .zip,
+// .7z, .rar or .iso, and not a part of a set.
+func checkArchive(source string, files []File) error {
+	if len(files) != 1 {
+		return errors.New("an archive source is one archive")
+	}
+	name := files[0].Path
+	switch {
+	case strings.Contains(name, "/"):
+		return fmt.Errorf("the archive %q is in a folder", name)
+	case IsMultiPart(name):
+		return errors.New(ErrMultiPartText)
+	case !IsArchive(name):
+		return fmt.Errorf("%q is not a .zip, .7z, .rar or .iso", name)
+	case source == SourceInstallerArchive && foldKey(name) == setupDir:
+		return fmt.Errorf("the archive may not be named %q", name)
+	}
+	return nil
+}
+
 func containsPath(files []File, p string) bool {
 	for _, f := range files {
 		if f.Path == p {
@@ -290,17 +371,126 @@ func containsPath(files []File, p string) bool {
 	return false
 }
 
-// DefaultInstaller is the installer when a request names none: the only
-// .exe or .msi at the top.
-func DefaultInstaller(files []File) (string, bool) {
-	found := ""
+// RankInstallers lists the installers among files, best first: the
+// .exe and .msi files whose path cmd takes (for an installer's archive,
+// those in setup/, at most MaxSetupDepth deep), shallowest first, then
+// a name starting with setup, then install, then others, autorun and
+// launcher last, then the most -N.bin parts beside it (GOG's main setup
+// before its DLCs'), then the largest, then the path's byte order. At
+// most MaxInstallers, and MaxInstallersBytes as JSON.
+func RankInstallers(source string, files []File) []string {
+	parts := map[string]int{}
 	for _, f := range files {
-		if !strings.Contains(f.Path, "/") && IsInstaller(f.Path) {
-			if found != "" {
-				return "", false
-			}
-			found = f.Path
+		base := strings.ToLower(path.Base(f.Path))
+		if m := binPartRe.FindStringSubmatch(base); m != nil {
+			parts[path.Dir(f.Path)+"\x00"+m[1]]++
 		}
 	}
-	return found, found != ""
+	type ranked struct {
+		path                string
+		depth, class, parts int
+		size                int64
+	}
+	var list []ranked
+	for _, f := range files {
+		if !IsInstaller(f.Path) || CheckInstallerPath(f.Path) != nil {
+			continue
+		}
+		depth := strings.Count(f.Path, "/") + 1
+		if source == SourceInstallerArchive && (!strings.HasPrefix(f.Path, setupDir+"/") || depth > MaxSetupDepth) {
+			continue
+		}
+		base := strings.ToLower(path.Base(f.Path))
+		stem := base[:strings.LastIndexByte(base, '.')]
+		list = append(list, ranked{path: f.Path, depth: depth, class: installerClass(base),
+			parts: parts[path.Dir(f.Path)+"\x00"+stem], size: f.Size})
+	}
+	slices.SortFunc(list, func(a, b ranked) int {
+		return cmp.Or(cmp.Compare(a.depth, b.depth), cmp.Compare(a.class, b.class), cmp.Compare(b.parts, a.parts),
+			cmp.Compare(b.size, a.size), strings.Compare(a.path, b.path))
+	})
+	out := []string{}
+	for _, r := range list {
+		out = append(out, r.path)
+	}
+	return capInstallers(out)
+}
+
+// installerClass orders an installer by its lower-case name: setup
+// first, then install, then any other, autorun and launcher last.
+func installerClass(base string) int {
+	switch {
+	case strings.HasPrefix(base, "setup"):
+		return 0
+	case strings.HasPrefix(base, "install"):
+		return 1
+	case strings.HasPrefix(base, "autorun"), strings.HasPrefix(base, "launcher"):
+		return 3
+	}
+	return 2
+}
+
+// capInstallers drops installers from the end until the list fits.
+func capInstallers(list []string) []string {
+	if len(list) > MaxInstallers {
+		list = list[:MaxInstallers]
+	}
+	for len(list) > 0 {
+		if b, _ := json.Marshal(list); len(b) <= MaxInstallersBytes {
+			break
+		}
+		list = list[:len(list)-1]
+	}
+	return list
+}
+
+// checkInstallers checks an app's installers against its source and
+// state (docs/CONTRACTS.md "Apps", Record).
+func (a *App) checkInstallers() error {
+	if len(a.Installers) > MaxInstallers {
+		return fmt.Errorf("more than %d installers", MaxInstallers)
+	}
+	if b, _ := json.Marshal(a.Installers); len(b) > MaxInstallersBytes {
+		return fmt.Errorf("the installers take more than %d bytes", MaxInstallersBytes)
+	}
+	seen := map[string]bool{}
+	for _, p := range a.Installers {
+		if err := CheckInstallerPath(p); err != nil {
+			return err
+		}
+		if seen[foldKey(p)] {
+			return fmt.Errorf("the installer %q is there twice", p)
+		}
+		seen[foldKey(p)] = true
+	}
+	listed := slices.Contains(a.Installers, a.Installer)
+	switch a.Source {
+	case SourceInstaller:
+		for _, p := range a.Installers {
+			if !containsPath(a.Files, p) {
+				return fmt.Errorf("the installer %q is none of the files", p)
+			}
+		}
+		if !listed {
+			return fmt.Errorf("the installer %q is not among the installers", a.Installer)
+		}
+	case SourceInstallerArchive:
+		for _, p := range a.Installers {
+			if !strings.HasPrefix(p, setupDir+"/") || strings.Count(p, "/")+1 > MaxSetupDepth {
+				return fmt.Errorf("the installer %q is not in the archive's setup/", p)
+			}
+		}
+		if a.State == StateReady {
+			if !listed {
+				return fmt.Errorf("the installer %q is not among the installers", a.Installer)
+			}
+		} else if a.Installer != "" || len(a.Installers) > 0 {
+			return fmt.Errorf("a %s archive has no installer yet", a.State)
+		}
+	default:
+		if a.Installer != "" || len(a.Installers) > 0 {
+			return fmt.Errorf("a %s source has no installer", a.Source)
+		}
+	}
+	return nil
 }

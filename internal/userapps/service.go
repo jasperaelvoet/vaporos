@@ -77,11 +77,17 @@ type Job struct {
 
 // The vos apps commands' time limits, as vosd gives them.
 const (
-	unpackLimit = 2 * time.Hour
 	scanLimit   = 60 * time.Second
 	purgeLimit  = 30 * time.Minute
 	launchLimit = 100 * time.Second
 )
+
+// unpackLimit is an unpack's time limit: 30 minutes and a minute for
+// each started GB of the archive, at most 12 hours.
+func unpackLimit(size int64) time.Duration {
+	gb := (max(size, 0) + 1e9 - 1) / 1e9
+	return min(30*time.Minute+time.Duration(gb)*time.Minute, 12*time.Hour)
+}
 
 // Timing of the watch, the event and idle shutdown's busy.
 var (

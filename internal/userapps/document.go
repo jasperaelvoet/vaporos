@@ -40,6 +40,8 @@ type DocApp struct {
 	Source     string      `json:"source"`
 	Disk       string      `json:"disk"`
 	Drive      DocDrive    `json:"drive"`
+	FilesDisk  string      `json:"files_disk"`
+	FilesDrive DocDrive    `json:"files_drive"`
 	State      string      `json:"state"`
 	Phase      string      `json:"phase"`
 	Error      string      `json:"error"`
@@ -47,6 +49,7 @@ type DocApp struct {
 	Bytes      int64       `json:"bytes"`
 	Received   int64       `json:"received"`
 	Installer  string      `json:"installer"`
+	Installers []string    `json:"installers"`
 	Target     string      `json:"target"`
 	Workdir    string      `json:"workdir"`
 	Args       []string    `json:"args"`
@@ -178,14 +181,23 @@ func (s *Service) Document() (*Document, error) {
 
 func (s *Service) docApp(a *App, ms []gamedrive.Mount, rec []int64, job *Job, sj steamJSON, prep *prepared, running []uint64) DocApp {
 	x := DocApp{ID: a.ID, Key: a.Key, Name: a.Name, Kind: a.Kind, Source: a.Source, Disk: a.Disk,
-		State: a.State, Phase: a.Phase, Error: a.Error, Files: []DocFile{}, Installer: a.Installer,
-		Target: a.Target, Workdir: a.Workdir, Args: nonNil(a.Args), Candidates: []Candidate{},
-		Used: a.Used, Job: job}
+		FilesDisk: a.FilesDisk, State: a.State, Phase: a.Phase, Error: a.Error, Files: []DocFile{},
+		Installer: a.Installer, Installers: nonNil(a.Installers), Target: a.Target, Workdir: a.Workdir,
+		Args: nonNil(a.Args), Candidates: []Candidate{}, Used: a.Used + a.FilesUsed, Job: job}
 	if p, err := a.Place(); err == nil && !p.System {
 		x.Drive.Label = p.Name
 	}
 	_, err := Locate(ms, a)
 	x.Drive.Connected = err == nil
+	x.FilesDrive = x.Drive
+	if a.Split() {
+		x.FilesDrive = DocDrive{}
+		if p, err := a.FilesPlace(); err == nil && !p.System {
+			x.FilesDrive.Label = p.Name
+		}
+		_, err := LocateFiles(ms, a)
+		x.FilesDrive.Connected = err == nil
+	}
 	for i, f := range a.Files {
 		got := f.Size
 		if a.State == StateReceiving {
@@ -453,15 +465,15 @@ func filesRel(pl gamedrive.Place, p string) string {
 }
 
 // readReceived is how much of each of a's files is on the drive: its
-// size once complete, else its .vos-part's. The place's judgement comes
-// first: a game drive that is not mounted leaves an empty mount point,
-// where every file would read as 0 bytes.
+// size once complete, else its .vos-part's. The files place's judgement
+// comes first: a game drive that is not mounted leaves an empty mount
+// point, where every file would read as 0 bytes.
 func (s *Service) readReceived(a *App, ms []gamedrive.Mount) ([]int64, error) {
-	if _, err := Locate(ms, a); err != nil {
+	if _, err := LocateFiles(ms, a); err != nil {
 		return nil, err
 	}
 	out := make([]int64, len(a.Files))
-	pl, err := a.Place()
+	pl, err := a.FilesPlace()
 	if err != nil {
 		return nil, err
 	}

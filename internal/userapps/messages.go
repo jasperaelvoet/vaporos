@@ -28,6 +28,10 @@ const (
 	CodeProgramMissing = "program-missing"
 	CodeCantWrite      = "cant-write"
 	CodeSettingUp      = "setting-up"
+	// A split app's installer: its drive, or the installer on it.
+	CodeInstallerNotConnected = "installer-not-connected"
+	CodeInstallerMissing      = "installer-missing"
+	CodeNoSpace               = "no-space"
 )
 
 // codeHookFailed is the dispatcher's code for a hook's other errors: Apps
@@ -37,18 +41,21 @@ const codeHookFailed = "hook-failed"
 // sentences are the codes' words, <name> and <drive> filled in by
 // messageFor.
 var sentences = map[string]string{
-	CodeAppRemoved:     "This app isn't in VaporOS any more. Its tile goes once Steam restarts.",
-	CodeNotReady:       "<name> is still uploading. Finish its upload in VaporOS first.",
-	CodeUnpacking:      "VaporOS is still unpacking <name>. Start it again in a moment.",
-	CodeAppFailed:      "<name> couldn't be set up. Check it in Apps in VaporOS.",
-	CodeNotConnected:   "<drive> isn't connected. Connect it and start <name> again.",
-	CodeFilesMissing:   "<name>'s files are missing from <drive>. Remove <name> in VaporOS and add it again.",
-	CodeNoProton:       "<name> needs CachyOS Proton. Check Extensions in VaporOS, and <name>'s compatibility setting in Steam.",
-	CodeChooseProgram:  "Choose what <name> starts in VaporOS, then start it again.",
-	CodeProgramMissing: "The program <name> starts is gone. Choose another one in VaporOS.",
-	CodeCantWrite:      "VaporOS couldn't write to <name>'s folder on <drive>. Check that it has space, then try again.",
-	CodeSettingUp:      "VaporOS is looking at what <name> installed. Start it again in a moment.",
-	codeHookFailed:     "<name> couldn't start. Try again, or check it in Apps in VaporOS.",
+	CodeAppRemoved:            "This app isn't in VaporOS any more. Its tile goes once Steam restarts.",
+	CodeNotReady:              "<name> is still uploading. Finish its upload in VaporOS first.",
+	CodeUnpacking:             "VaporOS is still unpacking <name>. Start it again in a moment.",
+	CodeAppFailed:             "<name> couldn't be set up. Check it in Apps in VaporOS.",
+	CodeNotConnected:          "<drive> isn't connected. Connect it and start <name> again.",
+	CodeFilesMissing:          "<name>'s files are missing from <drive>. Remove <name> in VaporOS and add it again.",
+	CodeNoProton:              "<name> needs CachyOS Proton. Check Extensions in VaporOS, and <name>'s compatibility setting in Steam.",
+	CodeChooseProgram:         "Choose what <name> starts in VaporOS, then start it again.",
+	CodeProgramMissing:        "The program <name> starts is gone. Choose another one in VaporOS.",
+	CodeCantWrite:             "VaporOS couldn't write to <name>'s folder on <drive>. Check that it has space, then try again.",
+	CodeSettingUp:             "VaporOS is looking at what <name> installed. Start it again in a moment.",
+	codeHookFailed:            "<name> couldn't start. Try again, or check it in Apps in VaporOS.",
+	CodeInstallerNotConnected: "<drive>, which holds <name>'s installer, isn't connected. Connect it and start <name> again.",
+	CodeInstallerMissing:      "<name>'s installer is missing from <drive>. Remove <name> in VaporOS and add it again.",
+	CodeNoSpace:               "<drive> is almost full. Free some space, then start <name> again.",
 }
 
 // MessageText words code without an app to name (extensions.MessageWords):
@@ -77,8 +84,12 @@ func (helper) MessageTextFor(code, key string) (string, bool) {
 	if a == nil || r.IsRetired(key) {
 		return messageFor(CodeAppRemoved, "", "")
 	}
+	place := a.Place
+	if code == CodeInstallerNotConnected || code == CodeInstallerMissing {
+		place = a.FilesPlace // the installer's drive
+	}
 	drive := ""
-	if p, err := a.Place(); err == nil {
+	if p, err := place(); err == nil {
 		drive = p.Name
 	}
 	return messageFor(code, a.Name, drive)

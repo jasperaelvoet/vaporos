@@ -29,6 +29,11 @@
             "label": "",
             "connected": true
           },
+          "files_disk": "/var",
+          "files_drive": {
+            "label": "",
+            "connected": true
+          },
           "state": "ready",
           "phase": "play",
           "error": "",
@@ -47,6 +52,9 @@
           "bytes": 1022861896,
           "received": 1022861896,
           "installer": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe",
+          "installers": [
+            "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe"
+          ],
           "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe",
           "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
           "args": [],
@@ -85,6 +93,11 @@
             "label": "",
             "connected": true
           },
+          "files_disk": "/var",
+          "files_drive": {
+            "label": "",
+            "connected": true
+          },
           "state": "ready",
           "phase": "install",
           "error": "",
@@ -108,6 +121,9 @@
           "bytes": 6140952476,
           "received": 6140952476,
           "installer": "setup_disco_elysium_the_final_cut_d7f8e4c5_(64bit)_(47591).exe",
+          "installers": [
+            "setup_disco_elysium_the_final_cut_d7f8e4c5_(64bit)_(47591).exe"
+          ],
           "target": "",
           "workdir": "",
           "args": [],

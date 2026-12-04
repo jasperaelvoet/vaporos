@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,7 +20,8 @@ import (
 	"github.com/jasperaelvoet/vaporos/internal/gamedrive"
 )
 
-const cliUsage = `usage: vos apps unpack --root R --zip REL
+const cliUsage = `usage: vos apps unpack --files-root R --archive=REL
+       vos apps installers --files-root R
        vos apps scan --root R [--check REL]
        vos apps purge --dir D`
 
@@ -64,9 +67,9 @@ func jobCode(err error, fallback string) string {
 var (
 	cliGeteuid = os.Geteuid
 	cliMounts  = gamedrive.ReadMounts
-	// The commands' own time limits, inside vosd's (2 h, 60 s, 30 min),
-	// so they clean up and answer before vosd stops them.
-	unpackTime = 2*time.Hour - time.Minute
+	// The commands' own time limits, inside vosd's (unpackLimit, 60 s,
+	// 60 s, 30 min), so they clean up and answer before vosd stops them.
+	unpackTime = func(size int64) time.Duration { return unpackLimit(size) - time.Minute }
 	scanTime   = 50 * time.Second
 	purgeTime  = 30*time.Minute - time.Minute
 )
@@ -80,7 +83,8 @@ func Reserve(system bool) int64 {
 	return 1 << 30
 }
 
-// CLI is `vos apps unpack|scan|purge`, which vosd runs as vapor
+// CLI is `vos apps unpack|installers|scan|purge`, which vosd runs as
+// vapor, and `vos apps bsdtar`, unpack's sandboxed re-exec
 // (docs/CONTRACTS.md "Binary" and "Apps"): root never reads an archive,
 // a .lnk or a prefix's tree.
 func CLI(args []string) int {
@@ -94,17 +98,26 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, cliUsage)
 		return 2
 	}
+	if args[0] == "bsdtar" {
+		// The sandboxed re-exec: it never writes to stderr.
+		if len(args) > 2 || len(args) == 2 && args[1] != "--zip" {
+			return 2
+		}
+		return bsdtarMain(len(args) == 2)
+	}
 	if cliGeteuid() == 0 {
 		fmt.Fprintf(stderr, "vos apps %s runs as vapor, not as root.\n", args[0])
 		return 2
 	}
 	fs := flag.NewFlagSet("vos apps "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var root, zip, check, dir string
+	var root, filesRoot, archive, check, dir string
 	switch args[0] {
 	case "unpack":
-		fs.StringVar(&root, "root", "", "the app's root")
-		fs.StringVar(&zip, "zip", "", "the zip, relative to the root's files/")
+		fs.StringVar(&filesRoot, "files-root", "", "the folder that holds the app's files/")
+		fs.StringVar(&archive, "archive", "", "the archive, relative to files/ (--archive=REL)")
+	case "installers":
+		fs.StringVar(&filesRoot, "files-root", "", "the folder that holds the app's files/")
 	case "scan":
 		fs.StringVar(&root, "root", "", "the app's root")
 		fs.StringVar(&check, "check", "", "judge only this program, relative to the root")
@@ -145,18 +158,35 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root {
-		return usage("--root must be an absolute, clean path")
+	// unpack and installers judge the files' place, scan the root's.
+	byFiles := args[0] != "scan"
+	at := root
+	if byFiles {
+		at = filesRoot
+		if args[0] == "unpack" && !slices.ContainsFunc(args[1:], func(a string) bool {
+			return strings.HasPrefix(a, "--archive=") || strings.HasPrefix(a, "-archive=")
+		}) {
+			return usage("give the archive as --archive=REL")
+		}
 	}
-	a, err := cliApp(root)
+	if at == "" || !filepath.IsAbs(at) || filepath.Clean(at) != at {
+		return usage("the root must be an absolute, clean path")
+	}
+	a, err := cliApp(at, byFiles)
 	if err != nil {
 		return usage("%v", err)
 	}
 	fail := ErrScanFailed
-	if args[0] == "unpack" {
+	switch args[0] {
+	case "unpack":
 		fail = ErrUnpackFailed
-		if !containsPath(a.Files, zip) || !IsZip(zip) {
-			return usage("--zip %q is not the app's zip", zip)
+		if !a.Unpacks() || len(a.Files) != 1 || a.Files[0].Path != archive {
+			return usage("--archive %q is not the app's archive", archive)
+		}
+	case "installers":
+		fail = ErrUnpackFailed
+		if a.Source != SourceInstallerArchive {
+			return usage("%s has no installer's archive", a.ID)
 		}
 	}
 	if check != "" {
@@ -166,24 +196,41 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refused(err, fail)
 	}
-	if _, err := Locate(ms, a); err != nil {
+	locate, place := Locate, a.Place
+	if byFiles {
+		locate, place = LocateFiles, a.FilesPlace
+	}
+	if _, err := locate(ms, a); err != nil {
 		return refused(err, fail)
 	}
-	p, err := a.Place()
+	p, err := place()
 	if err != nil {
 		return refused(err, fail)
 	}
 
 	switch {
 	case args[0] == "unpack":
-		ctx, cancel := context.WithTimeout(ctx, unpackTime)
+		prioritize()
+		ctx, cancel := context.WithTimeout(ctx, unpackTime(a.Files[0].Size))
 		defer cancel()
-		if err := unpack(ctx, p, zip, stderr); err != nil {
-			return refused(err, ErrUnpackFailed)
+		res, err := unpack(ctx, p, archive, a.Source == SourceInstallerArchive, stderr)
+		if err != nil {
+			return refused(gone(a, locate, err), ErrUnpackFailed)
 		}
-		printLine(stdout, struct{}{})
+		if a.Source == SourceInstallerArchive {
+			res.Installers = nonNil(res.Installers)
+		}
+		printLine(stdout, res)
+	case args[0] == "installers":
+		ctx, cancel := context.WithTimeout(ctx, scanTime)
+		defer cancel()
+		res, err := listInstallers(ctx, p)
+		if err != nil {
+			return refused(gone(a, locate, err), ErrUnpackFailed)
+		}
+		printLine(stdout, res)
 	case check != "":
-		c, err := checkProgram(p, check)
+		c, err := checkProgram(p, check, a.Installs())
 		if err != nil {
 			return refused(err, CodeNotAProgram)
 		}
@@ -200,14 +247,32 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// cliApp is the app apps.json records at root.
-func cliApp(root string) (*App, error) {
+// gone is the drive's refusal in place of err when a's place stopped
+// being usable during the command (CONTRACTS Apps "Unpack": before or
+// during it), whatever err's code: a drive pulled mid-read can look like
+// a damaged archive.
+func gone(a *App, locate func([]gamedrive.Mount, *App) (gamedrive.Mount, error), err error) error {
+	ms, merr := cliMounts()
+	if merr != nil {
+		return err
+	}
+	if _, lerr := locate(ms, a); lerr != nil {
+		if c := gamedrive.CodeOf(lerr); c == CodeNotConnected || c == CodeFilesMissing {
+			return fmt.Errorf("%w (after: %v)", lerr, err)
+		}
+	}
+	return err
+}
+
+// cliApp is the app apps.json records at root: its root, or with
+// byFiles the folder that holds its files/.
+func cliApp(root string, byFiles bool) (*App, error) {
 	r, err := Load(config.AppsFile())
 	if err != nil {
 		return nil, fmt.Errorf("reading apps.json: %w", err)
 	}
 	for _, a := range r.Apps {
-		if a.Root() == root {
+		if (byFiles && a.FilesRoot() == root) || (!byFiles && a.Root() == root) {
 			return a, nil
 		}
 	}

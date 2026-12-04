@@ -355,7 +355,7 @@ func TestChunkNoSpace(t *testing.T) {
 func TestZipUnpackThenScan(t *testing.T) {
 	b := newSvcBox(t)
 	var x DocApp
-	b.want(b.do("POST", "/apps", map[string]any{"name": "Zipped", "source": "zip", "disk": "/var",
+	b.want(b.do("POST", "/apps", map[string]any{"name": "Zipped", "source": "archive", "disk": "/var",
 		"files": []File{{"Game.zip", 3}}}), 201, &x)
 	root := b.load().Find(x.ID).Root()
 	b.mu.Lock()
@@ -377,7 +377,7 @@ func TestZipUnpackThenScan(t *testing.T) {
 	}
 	b.settle()
 	jobs := b.jobList()
-	if len(jobs) != 2 || !slices.Equal(jobs[0], []string{"unpack", "--root", root, "--zip", "Game.zip"}) || jobs[1][0] != "scan" {
+	if len(jobs) != 2 || !slices.Equal(jobs[0], []string{"unpack", "--files-root", root, "--archive=Game.zip"}) || jobs[1][0] != "scan" {
 		t.Fatalf("jobs %q", jobs)
 	}
 	a := b.load().Find(x.ID)
@@ -389,7 +389,7 @@ func TestZipUnpackThenScan(t *testing.T) {
 func TestZipUnpackRefused(t *testing.T) {
 	b := newSvcBox(t)
 	var x DocApp
-	b.want(b.do("POST", "/apps", map[string]any{"name": "Zipped", "source": "zip", "disk": "/var",
+	b.want(b.do("POST", "/apps", map[string]any{"name": "Zipped", "source": "archive", "disk": "/var",
 		"files": []File{{"Game.zip", 3}}}), 201, &x)
 	b.mu.Lock()
 	b.unpack = func([]string, func([]byte)) ([]byte, error) {
@@ -876,7 +876,7 @@ func TestUnpackWaitsForDrive(t *testing.T) {
 	b := newSvcBox(t)
 	disk := filepath.Join(gamedrive.MntBase, "SATA1TB")
 	var x DocApp
-	b.want(b.do("POST", "/apps", map[string]any{"name": "Zipped", "source": "zip", "disk": disk,
+	b.want(b.do("POST", "/apps", map[string]any{"name": "Zipped", "source": "archive", "disk": disk,
 		"files": []File{{"Game.zip", 3}}}), 201, &x)
 	root := b.load().Find(x.ID).Root()
 	b.mu.Lock()
@@ -1003,7 +1003,7 @@ func TestScanCandidatesBudget(t *testing.T) {
 			Target: fmt.Sprintf("pfx/drive_c/%s/%d.exe", strings.Repeat("&", 200), i), Workdir: "pfx/drive_c",
 			Args: args, Label: "x", From: FromStartMenu}})
 	}
-	a := &App{ID: setupID, Key: setupID, Name: "G", Kind: KindWindows, Source: SourceExe, Disk: "/var",
+	a := &App{ID: setupID, Key: setupID, Name: "G", Kind: KindWindows, Source: SourceExe, Disk: "/var", FilesDisk: "/var",
 		Files: []File{{"g.exe", 1}}, State: StateReady, Phase: PhasePlay, Args: []string{}, Created: "2026-12-03T10:00:00Z"}
 	applyScan(a, &res, "2026-12-03T11:00:00Z", scanAgain)
 	if len(a.Candidates) == 0 || len(a.Candidates) == MaxCandidates {
@@ -1083,4 +1083,319 @@ func TestChunkAfterChange(t *testing.T) {
 	b.s.mu.Unlock()
 	st.up.Unlock()
 	b.reason(<-done, 409, "busy")
+}
+
+func TestAddSplit(t *testing.T) {
+	b := newSvcBox(t)
+	game := filepath.Join(gamedrive.MntBase, "SATA1TB")
+	var x DocApp
+	b.want(b.do("POST", "/apps", map[string]any{"name": "Witcher", "source": "installer", "disk": "/var", "files_disk": game,
+		"files": []File{{"readme.txt", 1}, {"setup_witcher.exe", 2}, {"setup_witcher-1.bin", 3}}}), 201, &x)
+	if x.Disk != "/var" || x.FilesDisk != game || x.Drive.Label != "" || x.FilesDrive.Label != "SATA1TB" ||
+		x.Installer != "setup_witcher.exe" || !slices.Equal(x.Installers, []string{"setup_witcher.exe"}) {
+		t.Fatalf("added %+v", x)
+	}
+	a := b.load().Find(x.ID)
+	if a.UUID != "" || a.FilesUUID != testUUID || !a.Split() {
+		t.Fatalf("recorded %+v", a)
+	}
+	root, froot := a.Root(), a.FilesRoot()
+	if got := hookRead(t, filepath.Join(froot, gamedrive.Marker)); got != testUUID+"\n" {
+		t.Fatalf("files root's marker %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, StartRel)); err != nil {
+		t.Fatalf("the app's root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "files")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("files/ in the app's root: %v", err)
+	}
+	for i, body := range []string{"r", "MZ", "bin"} {
+		b.want(b.do("PUT", fmt.Sprintf("/apps/%s/files/%d?offset=0", x.ID, i), []byte(body)), 200, nil)
+	}
+	if got := hookRead(t, filepath.Join(froot, "files/setup_witcher-1.bin")); got != "bin" {
+		t.Fatalf("on the files drive: %q", got)
+	}
+	b.want(b.do("POST", "/apps/"+x.ID+"/finish", map[string]any{}), 200, nil)
+	a = b.load().Find(x.ID)
+	if a.State != StateReady || a.FilesUsed != 6 || a.Used != 0 {
+		t.Fatalf("finished %+v", a)
+	}
+	a.Used = 100
+	b.save2(a)
+	if d := b.docApp(x.ID); d.Used != 106 {
+		t.Fatalf("used %d, want both roots", d.Used)
+	}
+
+	// Its files drive away: the add's root on /var stays, the files are
+	// not there.
+	b.mount(false)
+	if d := b.docApp(x.ID); d.Drive.Connected != true || d.FilesDrive.Connected {
+		t.Fatalf("files drive away: %+v %+v", d.Drive, d.FilesDrive)
+	}
+}
+
+// save2 writes a in place of its record's app.
+func (b *svcBox) save2(a *App) {
+	b.t.Helper()
+	r := b.load()
+	for i, x := range r.Apps {
+		if x.ID == a.ID {
+			r.Apps[i] = a
+		}
+	}
+	hookMust(b.t, Save(config.AppsFile(), r))
+}
+
+func TestAddSplitRefusals(t *testing.T) {
+	b := newSvcBox(t)
+	game := filepath.Join(gamedrive.MntBase, "SATA1TB")
+	add := func(body map[string]any) *httptest.ResponseRecorder { return b.do("POST", "/apps", body) }
+	setup := []File{{"setup.exe", 10}}
+	b.want(add(map[string]any{"name": "G", "source": "exe", "disk": "/var", "files_disk": game, "files": []File{{"g.exe", 1}}}), 400, nil)
+	b.want(add(map[string]any{"name": "G", "source": "archive", "disk": "/var", "files_disk": game, "files": []File{{"g.zip", 1}}}), 400, nil)
+	b.want(add(map[string]any{"name": "G", "source": "installer", "disk": "/var", "files_disk": "/var/mnt/other", "files": setup}), 400, nil)
+	b.want(add(map[string]any{"name": "G", "source": "installer", "disk": "/var", "files": []File{{"readme.txt", 1}}}), 400, nil)
+	b.want(add(map[string]any{"name": "G", "source": "installer", "disk": "/var", "files": setup, "installer": "other.exe"}), 400, nil)
+
+	var got map[string]any
+	b.mount(false)
+	b.want(add(map[string]any{"name": "G", "source": "installer", "disk": "/var", "files_disk": game, "files": setup}), 409, &got)
+	if got["reason"] != "drive" || got["disk"] != game {
+		t.Fatalf("409 says %v", got)
+	}
+	b.mount(true)
+
+	// Room is counted on the files drive, with a game drive's reserve.
+	b.free = 1<<30 + 5
+	b.want(add(map[string]any{"name": "G", "source": "installer-archive", "disk": "/var", "files_disk": game,
+		"files": []File{{"g.7z", 10}}}), 507, &got)
+	if got["code"] != ErrNoSpace || got["need"] != float64(20) || got["free"] != float64(5) || got["disk"] != game {
+		t.Fatalf("507 says %v", got)
+	}
+	b.free = 100 << 30
+	if len(b.load().Apps) != 4 {
+		t.Fatalf("a refused add was recorded")
+	}
+}
+
+func installerArchiveBox(t *testing.T, out string) (*svcBox, DocApp) {
+	b := newSvcBox(t)
+	var x DocApp
+	b.want(b.do("POST", "/apps", map[string]any{"name": "Disc", "source": "installer-archive", "disk": "/var",
+		"files": []File{{"Disc.iso", 3}}}), 201, &x)
+	if x.Phase != PhaseInstall || x.Installer != "" || len(x.Installers) != 0 {
+		t.Fatalf("added %+v", x)
+	}
+	root := b.load().Find(x.ID).Root()
+	b.mu.Lock()
+	b.unpack = func(args []string, _ func([]byte)) ([]byte, error) {
+		if strings.Contains(out, "refused") {
+			return []byte(out), errors.New("exit status 1")
+		}
+		hookMust(t, os.Remove(filepath.Join(root, "files/Disc.iso")))
+		return []byte(out), nil
+	}
+	b.mu.Unlock()
+	b.want(b.do("PUT", "/apps/"+x.ID+"/files/0?offset=0", []byte("iso")), 200, nil)
+	b.want(b.do("POST", "/apps/"+x.ID+"/finish", map[string]any{}), 200, &x)
+	if x.State != StateUnpacking {
+		t.Fatalf("finish answered %+v", x)
+	}
+	b.settle()
+	return b, x
+}
+
+func TestInstallerArchiveUnpacked(t *testing.T) {
+	b, x := installerArchiveBox(t, `{"bytes":7,"installers":["setup/SETUP.EXE","setup/../x.exe","setup/a/AUTORUN.EXE","setup/setup.exe"]}`)
+	a := b.load().Find(x.ID)
+	if a.State != StateReady || a.Phase != PhaseInstall || a.Used != 7 || a.Installer != "setup/SETUP.EXE" ||
+		!slices.Equal(a.Installers, []string{"setup/SETUP.EXE", "setup/a/AUTORUN.EXE"}) {
+		t.Fatalf("unpacked %+v", a)
+	}
+	for _, j := range b.jobList() {
+		if j[0] == "scan" {
+			t.Fatalf("a setup was scanned: %q", b.jobList())
+		}
+	}
+	// The installer is picked from the list, in ready only.
+	b.want(b.do("PUT", "/apps/"+x.ID, map[string]any{"installer": "setup/other.exe"}), 400, nil)
+	var d DocApp
+	b.want(b.do("PUT", "/apps/"+x.ID, map[string]any{"installer": "setup/a/AUTORUN.EXE"}), 200, &d)
+	if d.Installer != "setup/a/AUTORUN.EXE" {
+		t.Fatalf("picked %+v", d)
+	}
+	b.want(b.do("PUT", "/apps/"+folderID, map[string]any{"installer": "setup.exe"}), 400, nil)
+	a = b.load().Find(x.ID)
+	a.State, a.Installer, a.Installers = StateUnpacking, "", []string{}
+	b.save2(a)
+	b.reason(b.do("PUT", "/apps/"+x.ID, map[string]any{"installer": "setup/SETUP.EXE"}), 409, "not-ready")
+}
+
+func TestInstallerArchiveNoInstaller(t *testing.T) {
+	b, x := installerArchiveBox(t, `{"bytes":7}`)
+	a := b.load().Find(x.ID)
+	if a.State != StateFailed || a.Error != ErrNoInstaller || a.Installer != "" || len(a.Installers) != 0 {
+		t.Fatalf("no installer: %+v", a)
+	}
+	// No phase clears a failed app's error.
+	for _, code := range []string{ErrNoInstaller, ErrUDFDisc} {
+		a = b.load().Find(x.ID)
+		a.Error = code
+		b.save2(a)
+		for _, phase := range []string{PhaseInstall, PhasePlay} {
+			b.reason(b.do("PUT", "/apps/"+x.ID, map[string]any{"phase": phase}), 409, "not-ready")
+			if a := b.load().Find(x.ID); a.State != StateFailed || a.Error != code || a.Phase != PhaseInstall {
+				t.Fatalf("after phase %s: %+v", phase, a)
+			}
+		}
+	}
+}
+
+// An unpack cut short after the archive went: the installers are listed
+// again, not unpacked.
+func TestInstallerArchiveResume(t *testing.T) {
+	b, x := installerArchiveBox(t, `{"bytes":7,"installers":["setup/setup.exe"]}`)
+	a := b.load().Find(x.ID)
+	a.State, a.Installer, a.Installers = StateUnpacking, "", []string{}
+	b.save2(a)
+	b.forget()
+	b.mu.Lock()
+	b.jobs = nil
+	b.unpack = nil
+	b.mu.Unlock()
+	b.s.run = func(_ context.Context, args []string, _ func([]byte)) ([]byte, error) {
+		b.mu.Lock()
+		b.jobs = append(b.jobs, slices.Clone(args))
+		b.mu.Unlock()
+		if args[0] != "installers" {
+			return nil, fmt.Errorf("ran %q", args)
+		}
+		return []byte(`{"bytes":9,"installers":["setup/setup.exe"]}`), nil
+	}
+	b.s.resume()
+	b.settle()
+	jobs := b.jobList()
+	if len(jobs) != 1 || !slices.Equal(jobs[0], []string{"installers", "--files-root", a.FilesRoot()}) {
+		t.Fatalf("jobs %q", jobs)
+	}
+	if a = b.load().Find(x.ID); a.State != StateReady || a.Installer != "setup/setup.exe" || a.Used != 9 {
+		t.Fatalf("resumed %+v", a)
+	}
+}
+
+func TestInstallerArchiveRefused(t *testing.T) {
+	for code, want := range map[string]string{ErrUDFDisc: ErrUDFDisc, ErrMultiPart: ErrMultiPart,
+		ErrBadArchive: ErrBadArchive, "something-new": ErrUnpackFailed} {
+		b, x := installerArchiveBox(t, `{"refused":"`+code+`"}`)
+		if a := b.load().Find(x.ID); a.State != StateFailed || a.Error != want {
+			t.Fatalf("%s: %+v", code, a)
+		}
+	}
+}
+
+func TestRemoveSplit(t *testing.T) {
+	b := newSvcBox(t)
+	root, froot := b.split()
+	game := filepath.Join(gamedrive.MntBase, "SATA1TB")
+	b.mount(false)
+	b.want(b.do("DELETE", "/apps/"+setupID, nil), 200, nil)
+	b.settle()
+	r := b.load()
+	if len(r.Leftovers) != 1 || r.Leftovers[0].ID != setupID || r.Leftovers[0].Disk != game || r.Leftovers[0].UUID != testUUID {
+		t.Fatalf("leftovers %+v", r.Leftovers)
+	}
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the system drive's root stays: %v", err)
+	}
+	if _, err := os.Stat(froot); err != nil {
+		t.Fatalf("the files went with their drive away: %v", err)
+	}
+	b.mount(true)
+	b.s.sweep(false)
+	b.settle()
+	if r := b.load(); len(r.Leftovers) != 0 {
+		t.Fatalf("leftovers stay %+v", r.Leftovers)
+	}
+	if _, err := os.Stat(froot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("files root stays: %v", err)
+	}
+}
+
+// A leftover whose folder is now another drive's is forgotten, its
+// folder left as it is.
+func TestLeftoverOtherDrive(t *testing.T) {
+	b := newSvcBox(t)
+	root := b.app(msiID).Root()
+	b.mount(false)
+	b.want(b.do("DELETE", "/apps/"+msiID, nil), 200, nil)
+	b.mount(true)
+	hookWrite(t, filepath.Join(root, gamedrive.Marker), "00000000-0000-0000-0000-000000000000\n")
+	b.s.sweep(false)
+	b.settle()
+	if r := b.load(); len(r.Leftovers) != 0 {
+		t.Fatalf("leftovers stay %+v", r.Leftovers)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Fatalf("another drive's folder went: %v", err)
+	}
+}
+
+func TestCollectSplit(t *testing.T) {
+	b := newSvcBox(t)
+	game := filepath.Join(gamedrive.MntBase, "SATA1TB")
+	var x DocApp
+	b.want(b.do("POST", "/apps", map[string]any{"name": "G", "source": "installer", "disk": "/var", "files_disk": game,
+		"files": []File{{"setup.exe", 10}}}), 201, &x)
+	b.want(b.do("PUT", "/apps/"+x.ID+"/files/0?offset=0", []byte("MZ")), 200, nil)
+	b.s.now = func() time.Time { return time.Now().Add(8 * 24 * time.Hour) }
+	b.mount(false)
+	b.s.collect()
+	b.settle()
+	if b.load().Find(x.ID) == nil {
+		t.Fatal("removed while its files drive is away")
+	}
+	b.mount(true)
+	b.s.collect()
+	b.settle()
+	if b.load().Find(x.ID) != nil {
+		t.Fatal("an abandoned upload on its files drive stays")
+	}
+}
+
+// An add cut short before its files root was made goes like one with no
+// root at all; one missing the files root's marker gets it again.
+func TestRepairSplit(t *testing.T) {
+	b := newSvcBox(t)
+	game := filepath.Join(gamedrive.MntBase, "SATA1TB")
+	add := func() *App {
+		var x DocApp
+		b.want(b.do("POST", "/apps", map[string]any{"name": "G", "source": "installer", "disk": "/var", "files_disk": game,
+			"files": []File{{"setup.exe", 10}}}), 201, &x)
+		return b.load().Find(x.ID)
+	}
+	gone, half := add(), add()
+	hookMust(t, os.RemoveAll(gone.FilesRoot()))
+	marker := filepath.Join(half.FilesRoot(), gamedrive.Marker)
+	hookMust(t, os.Remove(marker))
+	b.forget()
+	b.mount(false)
+	b.s.repair()
+	b.settle()
+	if b.load().Find(gone.ID) == nil {
+		t.Fatal("judged with its files drive away")
+	}
+	b.mount(true)
+	b.forget()
+	b.s.repair()
+	b.settle()
+	r := b.load()
+	if r.Find(gone.ID) != nil || !r.IsRetired(gone.ID) {
+		t.Errorf("an app without its files root stays")
+	}
+	if _, err := os.Stat(gone.Root()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("its other root stays: %v", err)
+	}
+	if got := hookRead(t, marker); got != testUUID+"\n" {
+		t.Errorf("marker %q", got)
+	}
 }

@@ -2,23 +2,29 @@
 // files this browser picks, its upload in chunks and what the box does with
 // it next (unpack, scan), an upload cut short and resumed from what the box
 // has, choosing what an app starts, renaming, removing with its folder, Add
-// to Steam again, and Restart Steam with Start in the stream. The words a
-// card shows come from the fixtures through apps-words.js, the page's own
-// pure module. The IDs have no parity row (BEYOND_PARITY in e2e/parity.mjs):
-// the eight-page UI never had apps. See legacy.spec.mjs for the flow format.
+// to Steam again, and Restart Steam with Start in the stream; installers
+// from a folder (its top folder left out) or inside an archive, choosing
+// which installer runs, and an installer kept on another drive. The words
+// a card shows come from the fixtures through apps-words.js and
+// apps-files.js, the page's own pure modules. The IDs have no parity row
+// (BEYOND_PARITY in e2e/parity.mjs): the eight-page UI never had apps. See
+// legacy.spec.mjs for the flow format.
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { assertAxe } from '../lib/checks.mjs';
 import { closed, request, write } from '../lib/dev.mjs';
 import { mergePatch } from '../../../../internal/web/jstest/lib/fixtures.mjs';
-import * as W from '../../../../internal/web/static/js/apps-words.js';
+import * as Words from '../../../../internal/web/static/js/apps-words.js';
+import * as Files from '../../../../internal/web/static/js/apps-files.js';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'internal', 'web', 'fixtures');
 const json = (p) => JSON.parse(readFileSync(join(FIXTURES, p), 'utf8'));
+const W = { ...Words, ...Files };
 
 // doc is GET /apps as the dev server starts preset name.
 function doc(name = 'idle') {
@@ -52,6 +58,17 @@ async function open(t, path = '/system/apps') {
 async function live(page) {
   await page.locator('#link[data-link="live"]').waitFor({ state: 'attached' });
   await page.waitForTimeout(500);
+}
+
+// folder makes a folder of files on disk ({path: size}) for a folder
+// picker, under a temporary one; gone() removes it.
+function folder(name, files) {
+  const tmp = mkdtempSync(join(tmpdir(), 'vos-apps-'));
+  for (const [p, n] of Object.entries(files)) {
+    mkdirSync(dirname(join(tmp, name, p)), { recursive: true });
+    writeFileSync(join(tmp, name, p), Buffer.alloc(n, 7));
+  }
+  return { dir: join(tmp, name), gone: () => rmSync(tmp, { recursive: true, force: true }) };
 }
 
 const REFUSED = (code, method = 'POST') => [new RegExp(`status of ${code}`), new RegExp(`${code} ${method} .*\\/api\\/v1\\/apps`)];
@@ -94,7 +111,7 @@ export default [
         const body = write(page, 'POST', '/apps');
         const finish = request(page, 'POST', '/apps/anewaaaaaab/finish');
         await page.click('#apps-add-go');
-        assert.deepEqual(await body, { name: 'Celeste', source: 'zip', disk: '/var', files: [{ path: 'setup_Celeste_(1234).zip', size: 4096 }] });
+        assert.deepEqual(await body, { name: 'Celeste', source: 'archive', disk: '/var', files: [{ path: 'setup_Celeste_(1234).zip', size: 4096 }] });
         await closed(page, 'apps-add-sheet');
         await card(page, 'Celeste').waitFor();
         await finish;
@@ -158,6 +175,183 @@ export default [
         await (await chooser).setFiles([big]);
         assert.equal(new URL((await put).url()).searchParams.get('offset'), String(16 * MiB));
         await lineOf(page, 'Game', 'Starts Game.');
+      });
+    },
+  },
+  {
+    id: 'SYS-apps-folder-installer',
+    ui: ['next'],
+    preset: 'apps-empty',
+    // The last file's upload is held, then the reload cuts it off.
+    allow: [/net::ERR_ABORTED/, /\/api\/v1\/apps\/anewaaaaaab\/files\/4/, /Failed to load resource/],
+    async run(t) {
+      const { page, step } = t;
+      const top = 'Cyberpunk 2077 - Ultimate Edition, v2.21 + All DLCs [FitGirl Repack]';
+      const sizes = { 'MD5/QuickSFV.EXE': 1000, 'MD5/fitgirl-bins.md5': 90, 'fg-01.bin': 4000, 'fg-02.bin': 3000, 'setup.exe': 500 };
+      const repack = folder(top, sizes);
+      const name = W.prettyName(top);
+      const held = (u) => new URL(u).pathname.endsWith('/apps/anewaaaaaab/files/4');
+      try {
+        await step("an installer's folder: its top folder is left out, setup.exe runs, and the name is the game's", async () => {
+          await open(t);
+          await page.click('#apps-add-first');
+          await page.locator('#apps-add-sheet[open]').waitFor();
+          assert.equal(await page.isVisible('#apps-pick-dir'), true, 'Choose a folder is there for installers too');
+          await page.setInputFiles('#apps-dir', repack.dir);
+          const shown = await texts(page.locator('#apps-picked-list .apps-file-path'));
+          assert.deepEqual([...shown].sort(), Object.keys(sizes).sort());
+          assert.equal(await page.inputValue('#apps-name'), name);
+          assert.equal(name, 'Cyberpunk 2077 - Ultimate Edition');
+          assert.equal(await page.isVisible('#apps-installer-field'), true);
+          assert.equal(await page.inputValue('#apps-installer'), 'setup.exe');
+          assert.deepEqual(await page.locator('#apps-installer option').evaluateAll((os) => os.map((o) => o.value)), ['setup.exe', 'MD5/QuickSFV.EXE']);
+          // Away to Ready to run and back keeps the installer and the name.
+          await page.check('input[name="kind"][value="portable"]');
+          await page.check('input[name="kind"][value="installer"]');
+          assert.equal(await page.inputValue('#apps-installer'), 'setup.exe');
+          assert.equal(await page.inputValue('#apps-name'), name);
+          await assertAxe(page, 'the add sheet with a folder');
+        });
+        await step('Add and upload sends the paths inside it; the last file hangs and a reload cuts it off', async () => {
+          await page.route(held, () => {});
+          const body = write(page, 'POST', '/apps');
+          await page.click('#apps-add-go');
+          const b = await body;
+          assert.deepEqual([b.name, b.source, b.disk, b.installer, b.files_disk], [name, 'installer', '/var', 'setup.exe', undefined]);
+          assert.deepEqual(Object.fromEntries(b.files.map((f) => [f.path, f.size])), sizes);
+          await page.waitForRequest((r) => held(r.url()));
+          page.once('dialog', (d) => d.accept());
+          await page.reload();
+          await t.ready();
+          await page.unroute(held);
+        });
+        await step('the card asks for the folder again, and the same folder goes on from where it was', async () => {
+          const c = card(page, name);
+          await c.waitFor();
+          assert.equal(await text(c.locator('.apps-line')), 'Choose the same folder to go on.');
+          const put = request(page, 'PUT', '/apps/anewaaaaaab/files/4');
+          const chooser = page.waitForEvent('filechooser');
+          await c.getByRole('button', { name: `Choose the folder of ${name}` }).click();
+          await (await chooser).setFiles(repack.dir);
+          assert.equal(new URL((await put).url()).searchParams.get('offset'), '0');
+          await lineOf(page, name, 'Once its tile shows, start it in Steam to run its installer.');
+          assert.equal(await text(c.locator('.apps-hint')), W.INSTALL_HINT);
+          assert.match(await text(c.locator('.apps-meta')), /^Installer · Ready to install · System drive$/);
+        });
+      } finally {
+        repack.gone();
+      }
+    },
+  },
+  {
+    id: 'SYS-apps-archive-installer',
+    ui: ['next'],
+    preset: 'apps-archive',
+    allow: REFUSED(400, 'PUT'),
+    async run(t) {
+      const { page, step } = t;
+      const d = doc('apps-archive');
+      const unpacking = need(d.apps.find((a) => a.source === 'installer-archive' && a.state === 'unpacking' && !a.job.total), "an installer's archive unpacking with only its bytes so far");
+      const ready = need(d.apps.find((a) => a.source === 'installer-archive' && a.state === 'ready' && a.installers.length > 2), "an installer's archive unpacked, with installers to choose from");
+      await step('an archive that unpacks with no total says how much so far, and its steps include the unpack', async () => {
+        await open(t);
+        const c = card(page, unpacking.name);
+        assert.equal(await text(c.locator('.apps-bar-text')), W.look(unpacking).bar.text);
+        assert.match(W.look(unpacking).bar.text, / so far$/);
+        assert.equal(await text(c.locator('.apps-meta')), `${W.SOURCES['installer-archive']} · Unpacking · System drive`);
+        assert.deepEqual(await texts(c.locator('.apps-step')), ['Upload, done', 'Unpack, next', 'In Steam', 'Install', 'Play']);
+      });
+      await step('Change installer lists its installers, the likeliest first, and saves the one chosen', async () => {
+        const c = card(page, ready.name);
+        assert.equal(await text(c.locator('.apps-hint')), W.INSTALL_HINT);
+        await c.getByRole('button', { name: `Change installer for ${ready.name}` }).click();
+        await page.locator('#apps-inst-sheet[open]').waitFor();
+        assert.equal(await text(page.locator('#apps-inst-title')), `Installer of ${ready.name}`);
+        assert.deepEqual(await page.locator('#apps-inst option').evaluateAll((os) => os.map((o) => o.value)), ready.installers);
+        assert.equal(await page.inputValue('#apps-inst'), ready.installer);
+        await assertAxe(page, 'the installer sheet open');
+        await page.selectOption('#apps-inst', ready.installers[2]);
+        const body = write(page, 'PUT', `/apps/${ready.id}`);
+        await page.click('#apps-inst-go');
+        assert.deepEqual(await body, { installer: ready.installers[2] });
+        await closed(page, 'apps-inst-sheet');
+        await until(page, ([n, i]) => [...document.querySelectorAll('.apps-card')].some((li) => li.querySelector('.apps-name').textContent === n && [...li.querySelectorAll('.apps-fact')].some((f) => f.textContent === `Installer${i}`)), [ready.name, ready.installers[2]]);
+      });
+      await step('the add sheet refuses a part of an archive, before anything is sent', async () => {
+        await page.click('#apps-add');
+        await page.locator('#apps-add-sheet[open]').waitFor();
+        await page.setInputFiles('#apps-files', [file('Witcher 3.part2.rar', 64)]);
+        await page.click('#apps-add-go');
+        assert.equal(await text(page.locator('#apps-files-error')), W.MULTI_PART);
+        await page.click('#apps-picked-sum .btn');
+      });
+      await step('one archive as an installer: the sheet says which kind is which, and the box finds the installer inside', async () => {
+        await page.setInputFiles('#apps-files', [file('Witcher 3 [GOG].7z', 4096)]);
+        assert.equal(await page.isVisible('#apps-kind-hint'), true);
+        assert.match(await text(page.locator('#apps-kind-hint')), /The installer is inside the archive/);
+        assert.match(await text(page.locator('#apps-picked-note')), new RegExp(`^${esc(W.ARCHIVE_HINT)}`));
+        assert.equal(await page.inputValue('#apps-name'), 'Witcher 3');
+        assert.equal(await page.isVisible('#apps-installer-field'), false);
+        const body = write(page, 'POST', '/apps');
+        await page.click('#apps-add-go');
+        assert.deepEqual(await body, { name: 'Witcher 3', source: 'installer-archive', disk: '/var', files: [{ path: 'Witcher 3 [GOG].7z', size: 4096 }] });
+        await closed(page, 'apps-add-sheet');
+        await lineOf(page, 'Witcher 3', 'Once its tile shows, start it in Steam to run its installer.');
+        const c = card(page, 'Witcher 3');
+        assert.deepEqual(await texts(c.locator('.apps-step')), ['Upload, done', 'Unpack, done', 'In Steam, next', 'Install', 'Play']);
+        assert.equal(await c.locator('.apps-fact', { hasText: /^Installer/ }).first().evaluate((el) => el.querySelector('dd').textContent), 'setup/setup.exe');
+      });
+    },
+  },
+  {
+    id: 'SYS-apps-two-drives',
+    ui: ['next'],
+    preset: 'apps-split',
+    async run(t) {
+      const { page, step } = t;
+      const d = doc('apps-split');
+      const install = need(d.apps.find((a) => a.files_disk !== a.disk && a.phase === 'install' && !a.files_drive.connected), "an installer kept on a drive that isn't connected");
+      const played = need(d.apps.find((a) => a.files_disk !== a.disk && a.phase === 'play' && !a.files_drive.connected), 'an installed game whose installer drive is away');
+      await step("a card names both drives; the installer's drive away stops the install, not the game", async () => {
+        await open(t);
+        const c = card(page, install.name);
+        assert.equal(await text(c.locator('.apps-meta')), `Installer · Drive not connected · Installer on ${install.files_drive.label} · Installs to System drive`);
+        assert.equal(await text(c.locator('.apps-line')), `${install.files_drive.label}, which holds ${install.name}'s installer, isn't connected. Connect it to use ${install.name}.`);
+        const p = card(page, played.name);
+        assert.match(await text(p.locator('.apps-meta')), /· Ready to play ·/);
+        assert.equal(await p.getByRole('button', { name: `Run installer again for ${played.name}` }).count(), 0, 'running it again would need the drive that is away');
+        assert.equal(await p.locator('.apps-fact', { hasText: /^Installer on/ }).first().evaluate((el) => el.querySelector('dd').textContent), `${played.files_drive.label} (not connected)`);
+      });
+      await step('Remove names both folders', async () => {
+        await card(page, played.name).getByRole('button', { name: `Remove ${played.name}` }).click();
+        await page.locator('#confirm[open]').waitFor();
+        assert.match(await text(page.locator('#confirm-body')), new RegExp(`^Its folders on the system drive and ${esc(played.files_drive.label)} are deleted, saves included`));
+        await page.click('#confirm-cancel');
+        await closed(page, 'confirm');
+      });
+      await step("an installer can be kept on another drive; a ready-to-run game can't", async () => {
+        await page.click('#apps-add');
+        await page.locator('#apps-add-sheet[open]').waitFor();
+        assert.equal(await text(page.locator('#apps-disk-label')), 'Install to');
+        assert.equal(await page.isVisible('#apps-files-disk-field'), true);
+        assert.equal(await page.inputValue('#apps-files-disk'), '', 'Same drive at first');
+        assert.equal(await page.locator('#apps-files-disk option[value="/var/mnt/USB"]').isDisabled(), true);
+        await page.check('input[name="kind"][value="portable"]');
+        assert.equal(await page.isVisible('#apps-files-disk-field'), false);
+        assert.equal(await text(page.locator('#apps-disk-label')), 'Drive');
+        await page.check('input[name="kind"][value="installer"]');
+        await page.setInputFiles('#apps-files', [file('setup_hades_(77).exe', 2048), file('setup_hades_(77)-1.bin', 8192)]);
+        await page.selectOption('#apps-files-disk', '/var/mnt/Games');
+        await assertAxe(page, 'the add sheet with two drives');
+        const body = write(page, 'POST', '/apps');
+        await page.click('#apps-add-go');
+        assert.deepEqual(await body, {
+          name: 'Hades', source: 'installer', disk: '/var', files_disk: '/var/mnt/Games',
+          files: [{ path: 'setup_hades_(77).exe', size: 2048 }, { path: 'setup_hades_(77)-1.bin', size: 8192 }], installer: 'setup_hades_(77).exe',
+        });
+        await closed(page, 'apps-add-sheet');
+        await lineOf(page, 'Hades', 'Once its tile shows, start it in Steam to run its installer.');
+        assert.equal(await text(card(page, 'Hades').locator('.apps-meta')), 'Installer · Ready to install · Installer on Games · Installs to System drive');
       });
     },
   },

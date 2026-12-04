@@ -20,8 +20,9 @@ const (
 
 func installerApp() *App {
 	return &App{ID: "aq3x7kd2mwp", Key: "aq3x7kd2mwp", Name: "HoMM 3", Kind: KindWindows, Source: SourceInstaller,
-		Disk: "/var", Files: []File{{"setup.exe", 2}, {"setup-1.bin", 2}}, Installer: "setup.exe",
-		State: StateReady, Phase: PhaseInstall, Created: "2026-12-03T10:00:00Z"}
+		Disk: "/var", FilesDisk: "/var", Files: []File{{"setup.exe", 2}, {"setup-1.bin", 2}}, Installer: "setup.exe",
+		Installers: []string{"setup.exe"},
+		State:      StateReady, Phase: PhaseInstall, Created: "2026-12-03T10:00:00Z"}
 }
 
 // prefix lays out what an install run leaves in root, with the run
@@ -118,7 +119,7 @@ func TestScanTimeRanOut(t *testing.T) {
 func TestScanPortable(t *testing.T) {
 	b := newCLIBox(t)
 	a := &App{ID: "ae2cd3ef4gh", Key: "ae2cd3ef4gh", Name: "Folder", Kind: KindWindows, Source: SourceFolder,
-		Disk: "/var", Files: []File{{"Game/game.exe", 2}}, State: StateReady, Phase: PhasePlay, Created: "2026-12-03T10:00:00Z"}
+		Disk: "/var", FilesDisk: "/var", Files: []File{{"Game/game.exe", 2}}, State: StateReady, Phase: PhasePlay, Created: "2026-12-03T10:00:00Z"}
 	root := b.add(a)
 	cliWrite(t, filepath.Join(root, "files/Game/game.exe"), []byte("MZ"))
 	cliWrite(t, filepath.Join(root, "files/Game/unins000.exe"), []byte("MZ"))
@@ -180,6 +181,7 @@ func TestScanCheck(t *testing.T) {
 		"files/../../outside/evil.exe",
 		InstallingRel,
 		"pfx/drive_c/GOG Games/HoMM 3",
+		"files/setup.exe", // a setup's installer is never what its tile starts
 	} {
 		code, out, _ := b.run("scan", "--root", root, "--check", rel)
 		if code != 1 || out != `{"refused":"not-a-program"}`+"\n" {
@@ -304,7 +306,7 @@ func TestScanWineStubs(t *testing.T) {
 func TestScanFilesBeforeFolders(t *testing.T) {
 	b := newCLIBox(t)
 	a := &App{ID: "ae2cd3ef4gh", Key: "ae2cd3ef4gh", Name: "Folder", Kind: KindWindows, Source: SourceFolder,
-		Disk: "/var", Files: []File{{"Game/Game.exe", 2}}, State: StateReady, Phase: PhasePlay, Created: "2026-12-03T10:00:00Z"}
+		Disk: "/var", FilesDisk: "/var", Files: []File{{"Game/Game.exe", 2}}, State: StateReady, Phase: PhasePlay, Created: "2026-12-03T10:00:00Z"}
 	root := b.add(a)
 	t.Cleanup(func() { maxScanEntries = 20000 })
 	maxScanEntries = 40
@@ -344,5 +346,53 @@ func TestScanAnsiShortcut(t *testing.T) {
 		if c.From == FromStartMenu && c.Label == "Game" {
 			t.Fatalf("an ambiguous '?' gave %+v", c)
 		}
+	}
+}
+
+// C:\Games\ and C:\GOG Games\ hold what an installer without shortcuts
+// leaves: the shallowest program of each top folder first, runtimes'
+// folders and Windows' own never opened.
+func TestScanDriveC(t *testing.T) {
+	b := newCLIBox(t)
+	root := b.add(installerApp())
+	for _, rel := range []string{
+		"pfx/drive_c/Games/Witcher/bin/x64/witcher3.exe",
+		"pfx/drive_c/Games/Witcher/bin/x64/deep/more/tool.exe",
+		"pfx/drive_c/Games/Witcher/_CommonRedist/vcredist/x.exe",
+		"pfx/drive_c/Games/Witcher/EasyAntiCheat/start.exe",
+		"pfx/drive_c/Games/Witcher/redist/setup.exe",
+		"pfx/drive_c/GOG Games/Heroes/heroes.exe",
+		"pfx/drive_c/windows/explorer.exe",
+		"pfx/drive_c/users/steamuser/x.exe",
+		"pfx/drive_c/ProgramData/y.exe",
+		"pfx/drive_c/Program Files/Tool/tool.exe",
+		"pfx/drive_c/top.exe",
+	} {
+		cliWrite(t, filepath.Join(root, rel), []byte("MZ"))
+	}
+	var got []string
+	for _, c := range scanOut(t, b, "--root", root).Candidates {
+		got = append(got, c.From+" "+c.Target)
+	}
+	want := []string{
+		"program-files pfx/drive_c/Program Files/Tool/tool.exe",
+		"drive-c pfx/drive_c/GOG Games/Heroes/heroes.exe",
+		"drive-c pfx/drive_c/Games/Witcher/bin/x64/witcher3.exe",
+		"drive-c pfx/drive_c/top.exe",
+		"drive-c pfx/drive_c/Games/Witcher/bin/x64/deep/more/tool.exe",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("candidates\n%q\nwant\n%q", got, want)
+	}
+
+	// drive-c's budget is its own: a large Games folder leaves the others' alone.
+	t.Cleanup(func() { maxDriveCEntries = 10000 })
+	maxDriveCEntries = 3
+	got = nil
+	for _, c := range scanOut(t, b, "--root", root).Candidates {
+		got = append(got, c.From+" "+c.Target)
+	}
+	if len(got) == 0 || got[0] != "program-files pfx/drive_c/Program Files/Tool/tool.exe" {
+		t.Errorf("with drive-c's budget spent: %q", got)
 	}
 }

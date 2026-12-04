@@ -1,7 +1,11 @@
 package userapps
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -79,8 +83,25 @@ func TestCheckTarget(t *testing.T) {
 		"pfx/drive_c/GOG Games/HoMM 3 Complete/HEROES3.exe", "files/game/Game.EXE", "files/x.exe",
 		"pfx/drive_c/Program Files (x86)/Windows Games/x.exe",
 	} {
-		if err := CheckTarget(p); err != nil {
+		if err := CheckTarget(p, false); err != nil {
 			t.Errorf("CheckTarget(%q) = %v", p, err)
+		}
+	}
+	// A setup's files/ is never what it installed.
+	for _, p := range []string{"files/x.exe", "files/setup/Game.exe"} {
+		if err := CheckTarget(p, true); err == nil {
+			t.Errorf("CheckTarget(%q) passed for a setup", p)
+		}
+	}
+	if err := CheckTarget("pfx/drive_c/Games/x.exe", true); err != nil {
+		t.Error(err)
+	}
+	for _, p := range []string{"files", "files/setup"} {
+		if err := CheckWorkdir(p, true); err == nil {
+			t.Errorf("CheckWorkdir(%q) passed for a setup", p)
+		}
+		if err := CheckWorkdir(p, false); err != nil {
+			t.Errorf("CheckWorkdir(%q) = %v", p, err)
 		}
 	}
 	for _, p := range []string{
@@ -88,18 +109,18 @@ func TestCheckTarget(t *testing.T) {
 		"files/x.bat", ".vaporos/start", "files/.unpack-x/a.exe", "/files/a.exe", "files/../pfx/a.exe",
 		"Files/a.exe", "drive_c/a.exe",
 	} {
-		if err := CheckTarget(p); err == nil {
+		if err := CheckTarget(p, false); err == nil {
 			t.Errorf("CheckTarget(%q) passed", p)
 		}
 	}
-	if err := CheckWorkdir(""); err != nil {
+	if err := CheckWorkdir("", true); err != nil {
 		t.Error(err)
 	}
-	if err := CheckWorkdir("pfx/drive_c/Games"); err != nil {
+	if err := CheckWorkdir("pfx/drive_c/Games", true); err != nil {
 		t.Error(err)
 	}
 	for _, p := range []string{"/abs", ".vaporos", "a/../b", "a/"} {
-		if err := CheckWorkdir(p); err == nil {
+		if err := CheckWorkdir(p, false); err == nil {
 			t.Errorf("CheckWorkdir(%q) passed", p)
 		}
 	}
@@ -147,8 +168,20 @@ func TestCheckFiles(t *testing.T) {
 		{"exe two", SourceExe, []File{{"Game.exe", 1}, {"b.exe", 1}}, "", false},
 		{"exe not exe", SourceExe, []File{{"Game.bat", 1}}, "", false},
 		{"exe with installer", SourceExe, []File{{"Game.exe", 1}}, "Game.exe", false},
-		{"zip", SourceZip, []File{{"Game.ZIP", 1}}, "", true},
-		{"zip not zip", SourceZip, []File{{"Game.7z", 1}}, "", false},
+		{"zip", SourceArchive, []File{{"Game.ZIP", 1}}, "", true},
+		{"7z", SourceArchive, []File{{"Game.7z", 1}}, "", true},
+		{"rar", SourceArchive, []File{{"Game.part1.rar", 1}}, "", true},
+		{"iso", SourceArchive, []File{{"Disc.ISO", 1}}, "", true},
+		{"setup in 7z", SourceInstallerArchive, []File{{"Game [FitGirl Repack].7z", 1}}, "", true},
+		{"archive not archive", SourceArchive, []File{{"Game.tar", 1}}, "", false},
+		{"archive two", SourceArchive, []File{{"a.zip", 1}, {"b.zip", 1}}, "", false},
+		{"archive in folder", SourceInstallerArchive, []File{{"G/a.7z", 1}}, "", false},
+		{"archive with installer", SourceInstallerArchive, []File{{"a.7z", 1}}, "setup/setup.exe", false},
+		{"part2", SourceArchive, []File{{"Game.part2.rar", 1}}, "", false},
+		{"part10", SourceArchive, []File{{"Game.part10.rar", 1}}, "", false},
+		{"r00", SourceArchive, []File{{"Game.r00", 1}}, "", false},
+		{"7z.001", SourceArchive, []File{{"Game.7z.001", 1}}, "", false},
+		{"z01", SourceInstallerArchive, []File{{"Game.z01", 1}}, "", false},
 		{"folder", SourceFolder, []File{{"G/a.dll", 1}, {"G/bin/g.exe", 0}}, "", true},
 		{"folder without exe", SourceFolder, []File{{"G/a.dll", 1}}, "", false},
 		{"twice case aside", SourceFolder, []File{{"G/a.exe", 1}, {"g/A.EXE", 1}}, "", false},
@@ -186,15 +219,70 @@ func itoa(i int) string {
 	return itoa(i/10) + digits[i%10:i%10+1]
 }
 
-func TestDefaultInstaller(t *testing.T) {
-	if got, ok := DefaultInstaller([]File{{"setup.exe", 1}, {"setup-1.bin", 1}, {"redist/vc.exe", 1}}); !ok || got != "setup.exe" {
-		t.Errorf("got %q %v", got, ok)
+func TestIsMultiPart(t *testing.T) {
+	for name, want := range map[string]bool{
+		"Game.part1.rar": false, "Game.part01.rar": false, "Game.part2.rar": true, "Game.PART02.RAR": true,
+		"Game.part10.rar": true, "Game.r00": true, "Game.R99": true, "Game.7z.001": true, "Game.zip.002": true,
+		"Game.z01": true, "Game.rar": false, "Game.7z": false, "Game.zip": false, "Game 2.iso": false,
+	} {
+		if got := IsMultiPart(name); got != want {
+			t.Errorf("IsMultiPart(%q) = %v", name, got)
+		}
 	}
-	if _, ok := DefaultInstaller([]File{{"setup.exe", 1}, {"other.msi", 1}}); ok {
-		t.Error("two installers at the top gave one")
+	for _, name := range []string{"Game.part2.rar", "Game.r00", "Game.7z.001", "Game.zip.002", "Game.z01"} {
+		err := CheckFiles(SourceArchive, []File{{name, 1}}, "")
+		if err == nil || err.Error() != ErrMultiPartText {
+			t.Errorf("%s's refusal: %v", name, err)
+		}
 	}
-	if _, ok := DefaultInstaller([]File{{"dir/setup.exe", 1}}); ok {
-		t.Error("an installer in a folder was taken")
+}
+
+// rankVectors are the cases RankInstallers and the page's rankInstallers
+// share (testdata/rank-installers.json).
+type rankVectors struct {
+	Cases []struct {
+		Name   string   `json:"name"`
+		Source string   `json:"source"`
+		Files  []File   `json:"files"`
+		Want   []string `json:"want"`
+	} `json:"cases"`
+}
+
+func TestRankInstallers(t *testing.T) {
+	b, err := os.ReadFile("testdata/rank-installers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v rankVectors
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Cases) == 0 {
+		t.Fatal("no cases")
+	}
+	for _, c := range v.Cases {
+		if got := RankInstallers(c.Source, c.Files); !slices.Equal(got, c.Want) {
+			t.Errorf("%s: got %q, want %q", c.Name, got, c.Want)
+		}
+	}
+}
+
+func TestRankInstallersCap(t *testing.T) {
+	var files []File
+	for i := range 60 {
+		files = append(files, File{Path: fmt.Sprintf("d%02d/setup.exe", i), Size: 1})
+	}
+	if got := RankInstallers(SourceInstaller, files); len(got) != MaxInstallers || got[0] != "d00/setup.exe" {
+		t.Errorf("capped to %d: %q", len(got), got[:1])
+	}
+	files = files[:0]
+	long := strings.Repeat("x", 128)
+	for i := range 50 {
+		files = append(files, File{Path: fmt.Sprintf("%s/%s/%s/%s/%02d.exe", long, long, long, long, i), Size: 1})
+	}
+	got := RankInstallers(SourceInstaller, files)
+	if b, _ := json.Marshal(got); len(b) > MaxInstallersBytes || len(got) == 50 || len(got) == 0 {
+		t.Errorf("%d installers in %d bytes", len(got), len(b))
 	}
 }
 
@@ -252,10 +340,13 @@ func FuzzUploadPath(f *testing.F) {
 		if CheckInstallerPath(p) == nil && strings.ContainsAny(p, "%&^,;!") {
 			t.Fatalf("installer %q holds a cmd character", p)
 		}
-		if CheckTarget(p) == nil && !strings.HasPrefix(p, "pfx/drive_c/") && !strings.HasPrefix(p, "files/") {
+		if CheckTarget(p, false) == nil && !strings.HasPrefix(p, "pfx/drive_c/") && !strings.HasPrefix(p, "files/") {
 			t.Fatalf("%q passed as a target outside pfx/drive_c/ and files/", p)
 		}
-		if CheckTarget("files/"+p) == nil && (!IsExe(p) || strings.HasPrefix(strings.ToLower(p), "pfx/drive_c/windows/")) {
+		if CheckTarget("files/"+p, true) == nil {
+			t.Fatalf("files/%q passed as a setup's target", p)
+		}
+		if CheckTarget("files/"+p, false) == nil && (!IsExe(p) || strings.HasPrefix(strings.ToLower(p), "pfx/drive_c/windows/")) {
 			t.Fatalf("files/%q passed as a target", p)
 		}
 	})

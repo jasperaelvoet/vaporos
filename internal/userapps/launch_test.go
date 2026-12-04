@@ -91,22 +91,25 @@ func newHookBox(t *testing.T) *hookBox {
 	hookMust(t, os.Symlink("../../sdb1", filepath.Join(gamedrive.ByUUIDDir, testUUID)))
 	b := &hookBox{t: t, root: root}
 	b.mount(true)
+	free := hookFree
+	t.Cleanup(func() { hookFree = free })
+	hookFree = func(string) (uint64, error) { return 1 << 40, nil }
 
 	created := "2026-12-03T10:00:00Z"
 	game := filepath.Join(gamedrive.MntBase, "SATA1TB")
 	b.rec = &Record{Schema: Schema, Retired: []string{ShortcutRef(retiredKey)}, Apps: []*App{
-		{ID: setupID, Key: setupID, Name: "Heroes", Kind: KindWindows, Source: SourceInstaller, Disk: "/var",
+		{ID: setupID, Key: setupID, Name: "Heroes", Kind: KindWindows, Source: SourceInstaller, Disk: "/var", FilesDisk: "/var",
 			Files:     []File{{"setup (1).exe", 2}, {"setup (1)-1.bin", 2}},
-			Installer: "setup (1).exe", State: StateReady, Phase: PhaseInstall, Created: created},
+			Installer: "setup (1).exe", Installers: []string{"setup (1).exe"}, State: StateReady, Phase: PhaseInstall, Created: created},
 		{ID: msiID, Key: msiID + "-2", Name: "Office Thing", Kind: KindWindows, Source: SourceInstaller,
-			Disk: game, UUID: testUUID,
-			Files: []File{{"Tools/Setup.MSI", 2}}, Installer: "Tools/Setup.MSI", State: StateReady, Phase: PhaseInstall, Created: created},
+			Disk: game, UUID: testUUID, FilesDisk: game, FilesUUID: testUUID,
+			Files: []File{{"Tools/Setup.MSI", 2}}, Installer: "Tools/Setup.MSI", Installers: []string{"Tools/Setup.MSI"}, State: StateReady, Phase: PhaseInstall, Created: created},
 		{ID: folderID, Key: folderID, Name: "Portable Game", Kind: KindWindows, Source: SourceFolder,
-			Disk: game, UUID: testUUID, Files: []File{{"Game/game.exe", 2}, {"Game/data.pak", 2}},
+			Disk: game, UUID: testUUID, FilesDisk: game, FilesUUID: testUUID, Files: []File{{"Game/game.exe", 2}, {"Game/data.pak", 2}},
 			State: StateReady, Phase: PhasePlay, Target: "files/Game/game.exe", Workdir: "files/Game",
 			Args: []string{"-windowed", "--lang=en"}, Created: created},
-		{ID: heroesID, Key: heroesID, Name: "HoMM 3", Kind: KindWindows, Source: SourceInstaller, Disk: "/var",
-			Files: []File{{"setup.exe", 2}}, Installer: "setup.exe", State: StateReady, Phase: PhasePlay,
+		{ID: heroesID, Key: heroesID, Name: "HoMM 3", Kind: KindWindows, Source: SourceInstaller, Disk: "/var", FilesDisk: "/var",
+			Files: []File{{"setup.exe", 2}}, Installer: "setup.exe", Installers: []string{"setup.exe"}, State: StateReady, Phase: PhasePlay,
 			Target: "pfx/drive_c/GOG Games/HoMM 3/HEROES3.exe", Created: created},
 	}}
 	b.save()
@@ -357,10 +360,10 @@ func TestLaunchRefusals(t *testing.T) {
 			root := b.app(setupID).Root()
 			hookMust(b.t, os.Rename(root, root+".moved"))
 		}},
-		{name: "installer gone", key: setupID, code: CodeFilesMissing, setup: func(b *hookBox) {
+		{name: "installer gone", key: setupID, code: CodeInstallerMissing, setup: func(b *hookBox) {
 			hookMust(b.t, os.Remove(filepath.Join(b.app(setupID).Root(), "files/setup (1).exe")))
 		}},
-		{name: "installer a symlink", key: setupID, code: CodeFilesMissing, setup: func(b *hookBox) {
+		{name: "installer a symlink", key: setupID, code: CodeInstallerMissing, setup: func(b *hookBox) {
 			p := filepath.Join(b.app(setupID).Root(), "files/setup (1).exe")
 			hookMust(b.t, os.Rename(p, p+".real"))
 			hookMust(b.t, os.Symlink(filepath.Base(p)+".real", p))
@@ -430,7 +433,7 @@ func TestLaunchRefusals(t *testing.T) {
 // zipApp turns the portable folder into a zip in state.
 func (b *hookBox) zipApp(state string) {
 	a := b.app(folderID)
-	a.Source, a.Files, a.State, a.Target, a.Workdir, a.Args = SourceZip, []File{{"game.zip", 2}}, state, "", "", nil
+	a.Source, a.Files, a.State, a.Target, a.Workdir, a.Args = SourceArchive, []File{{"game.zip", 2}}, state, "", "", nil
 	b.save()
 }
 
@@ -469,4 +472,109 @@ func hookRead(t *testing.T, p string) string {
 	b, err := os.ReadFile(p)
 	hookMust(t, err)
 	return string(b)
+}
+
+// split keeps the setup app's installer on SATA1TB, its root on the
+// system drive: the files root as vosd makes it.
+func (b *hookBox) split() (root, froot string) {
+	b.t.Helper()
+	a := b.app(setupID)
+	game := filepath.Join(gamedrive.MntBase, "SATA1TB")
+	a.FilesDisk, a.FilesUUID = game, testUUID
+	b.save()
+	root, froot = a.Root(), a.FilesRoot()
+	hookMust(b.t, os.RemoveAll(filepath.Join(root, "files")))
+	for _, f := range a.Files {
+		hookWrite(b.t, filepath.Join(froot, "files", f.Path), "MZ")
+	}
+	hookWrite(b.t, filepath.Join(froot, gamedrive.Marker), testUUID+"\n")
+	return root, froot
+}
+
+func TestLaunchInstallSplit(t *testing.T) {
+	for name, tc := range map[string]struct{ mounts, want string }{
+		"none":    {"", "<files>"},
+		"others":  {"/srv/a::/srv/b", "/srv/a:/srv/b:<files>"},
+		"already": {"<files>:/srv/a", "<files>:/srv/a"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newHookBox(t)
+			root, froot := b.split()
+			files := froot + "/files"
+			exe := filepath.Join(root, StartRel)
+			l := &extensions.Launch{Shortcut: "apps/" + setupID, Argv: hookLine(exe, true), Env: slices.Clone(hookEnv)}
+			if tc.mounts != "" {
+				l.Env = append(l.Env, "STEAM_COMPAT_MOUNTS="+strings.ReplaceAll(tc.mounts, "<files>", files))
+			}
+			if err := (helper{}).LaunchHook(context.Background(), l); err != nil {
+				t.Fatal(err)
+			}
+			before := hookLine(exe, true)
+			want := append(before[:len(before)-1:len(before)-1],
+				`C:\windows\system32\cmd.exe`, "/c", hookDos(root)+`\.vaporos\run.bat`, hookDos(froot)+`\files\setup (1).exe`)
+			if !slices.Equal(l.Argv, want) {
+				t.Errorf("argv\n%q\nwant\n%q", l.Argv, want)
+			}
+			if l.Dir != files {
+				t.Errorf("dir %q", l.Dir)
+			}
+			if got := hookEnvOf(l.Env, "STEAM_COMPAT_MOUNTS"); !slices.Equal(got, []string{strings.ReplaceAll(tc.want, "<files>", files)}) {
+				t.Errorf("STEAM_COMPAT_MOUNTS %q", got)
+			}
+			if got := hookEnvOf(l.Env, "STEAM_COMPAT_DATA_PATH"); !slices.Equal(got, []string{root}) {
+				t.Errorf("STEAM_COMPAT_DATA_PATH %q", got)
+			}
+			if _, err := os.Stat(filepath.Join(root, InstallingRel)); err != nil {
+				t.Errorf("installing: %v", err)
+			}
+		})
+	}
+	// One drive: no STEAM_COMPAT_MOUNTS.
+	b := newHookBox(t)
+	l, err := b.start(setupID, false)
+	if err != nil || hookEnvOf(l.Env, "STEAM_COMPAT_MOUNTS") != nil {
+		t.Errorf("one drive: %v, %q", err, hookEnvOf(l.Env, "STEAM_COMPAT_MOUNTS"))
+	}
+}
+
+func TestLaunchInstallSplitRefusals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code  string
+		setup func(b *hookBox, froot string)
+	}{
+		"installer's drive away": {CodeInstallerNotConnected, func(b *hookBox, _ string) { b.mount(false) }},
+		"marker gone": {CodeInstallerMissing, func(b *hookBox, froot string) {
+			hookMust(b.t, os.Remove(filepath.Join(froot, gamedrive.Marker)))
+		}},
+		"installer gone": {CodeInstallerMissing, func(b *hookBox, froot string) {
+			hookMust(b.t, os.Remove(filepath.Join(froot, "files/setup (1).exe")))
+		}},
+		"no room": {CodeNoSpace, func(b *hookBox, _ string) {
+			hookFree = func(string) (uint64, error) { return uint64(Reserve(true)) + 3, nil }
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newHookBox(t)
+			_, froot := b.split()
+			tc.setup(b, froot)
+			l, err := b.start(setupID, false)
+			if refusalOf(err) != tc.code {
+				t.Fatalf("%v, want %s", err, tc.code)
+			}
+			if l.Dir != "" || hookEnvOf(l.Env, "STEAM_COMPAT_MOUNTS") != nil {
+				t.Errorf("a refused launch changed: %+v", l)
+			}
+		})
+	}
+	// Once installed, the installer's drive may be away.
+	b := newHookBox(t)
+	b.split()
+	a := b.app(setupID)
+	a.Phase, a.Target = PhasePlay, "pfx/drive_c/G/g.exe"
+	b.save()
+	hookWrite(t, filepath.Join(a.Root(), a.Target), "MZ")
+	b.mount(false)
+	if l, err := b.start(setupID, false); err != nil || hookEnvOf(l.Env, "STEAM_COMPAT_MOUNTS") != nil {
+		t.Fatalf("play with the installer's drive away: %v", err)
+	}
 }

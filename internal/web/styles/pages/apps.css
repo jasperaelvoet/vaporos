@@ -77,6 +77,10 @@
   .apps-progress[hidden] { display: none; }
   .apps-bar-text { margin: 0; color: var(--color-ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .apps-line { margin: 0; }
+  /* what helps the installer run: quieter than the line above it */
+  .apps-hint { margin: 0; padding: 0.5rem 0.75rem; border-radius: var(--radius-lg); background: var(--color-surface-2); color: var(--color-ink-2); font-size: var(--text-sm); }
+  .apps-hint[hidden], .apps-kind-hint[hidden] { display: none; }
+  .apps-kind-hint { margin: 0; }
   .apps-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   .apps-actions .btn { max-width: 100%; white-space: normal; text-align: left; }
 
@@ -206,7 +210,7 @@
   }
 
   @media (forced-colors: active) {
-    .apps-card, .apps-more, .apps-empty, .apps-kind, .apps-drop, .apps-picked, .apps-off { border: 1px solid CanvasText; }
+    .apps-card, .apps-more, .apps-empty, .apps-kind, .apps-drop, .apps-picked, .apps-off, .apps-hint { border: 1px solid CanvasText; }
     .apps-chip { border: 1px solid CanvasText; forced-color-adjust: none; background: Canvas; color: CanvasText; }
     .apps-card[data-state="fault"]::before, .apps-card[data-warm]::after { forced-color-adjust: none; }
     .apps-step-bar { border: 1px solid CanvasText; }

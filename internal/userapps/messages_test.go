@@ -64,6 +64,28 @@ func TestMessageText(t *testing.T) {
 		}
 	}
 
+	// A split app's installer is on its own drive.
+	setup.FilesDisk, setup.FilesUUID = b.app(msiID).Disk, testUUID
+	b.save()
+	for _, c := range []struct{ code, want, plain string }{
+		{CodeInstallerNotConnected,
+			"SATA1TB, which holds Heroes's installer, isn't connected. Connect it and start Heroes again.",
+			"Its drive, which holds the app's installer, isn't connected. Connect it and start the app again."},
+		{CodeInstallerMissing,
+			"Heroes's installer is missing from SATA1TB. Remove Heroes in VaporOS and add it again.",
+			"The app's installer is missing from its drive. Remove the app in VaporOS and add it again."},
+		{CodeNoSpace,
+			"The system drive is almost full. Free some space, then start Heroes again.",
+			"Its drive is almost full. Free some space, then start the app again."},
+	} {
+		if got, ok := (helper{}).MessageTextFor(c.code, setup.Key); !ok || got != c.want {
+			t.Errorf("%s: %q, %v\nwant %q", c.code, got, ok, c.want)
+		}
+		if got, ok := (helper{}).MessageText(c.code); !ok || got != c.plain {
+			t.Errorf("%s: %q, %v\nwant %q", c.code, got, ok, c.plain)
+		}
+	}
+
 	// The dispatcher's hook-failed is worded by key only: it is never one
 	// of the hook's own codes.
 	if got, ok := (helper{}).MessageTextFor("hook-failed", setup.Key); !ok || got != "Heroes couldn't start. Try again, or check it in Apps in VaporOS." {

@@ -150,11 +150,12 @@ func (s *Service) handleFinish(w http.ResponseWriter, r *http.Request) {
 
 // ChangeRequest is PUT /apps/{id}'s body: what it leaves out stays.
 type ChangeRequest struct {
-	Name    *string   `json:"name"`
-	Target  *string   `json:"target"`
-	Workdir *string   `json:"workdir"`
-	Args    *[]string `json:"args"`
-	Phase   *string   `json:"phase"`
+	Name      *string   `json:"name"`
+	Target    *string   `json:"target"`
+	Workdir   *string   `json:"workdir"`
+	Args      *[]string `json:"args"`
+	Phase     *string   `json:"phase"`
+	Installer *string   `json:"installer"`
 }
 
 func (s *Service) handleChange(w http.ResponseWriter, r *http.Request) {
@@ -201,8 +202,24 @@ func (s *Service) Change(ctx context.Context, id string, req ChangeRequest) erro
 		renamed = name != x.Name
 		x.Name = name
 	}
-	if (req.Target != nil || req.Workdir != nil || req.Args != nil) && x.State != StateReady {
+	if (req.Target != nil || req.Workdir != nil || req.Args != nil || req.Installer != nil || req.Phase != nil) && x.State != StateReady {
+		if req.Installer != nil && !x.Installs() {
+			return badRequest("installer: %s has no installer", x.Name)
+		}
+		if req.Phase != nil && *req.Phase == PhaseInstall && !x.Installs() {
+			return badRequest("phase: only an installer runs again")
+		}
+		// A failed app keeps its error: no phase clears it.
 		return refuse(409, "not-ready")
+	}
+	if req.Installer != nil {
+		switch {
+		case !x.Installs():
+			return badRequest("installer: %s has no installer", x.Name)
+		case !slices.Contains(x.Installers, *req.Installer):
+			return badRequest("installer: %q is none of its installers", *req.Installer)
+		}
+		x.Installer = *req.Installer
 	}
 	if req.Target != nil {
 		t := *req.Target
@@ -218,7 +235,7 @@ func (s *Service) Change(ctx context.Context, id string, req ChangeRequest) erro
 				x.Args = nonNil(c.Args)
 			}
 		default:
-			if err := CheckTarget(t); err != nil {
+			if err := CheckTarget(t, x.Installs()); err != nil {
 				return badRequest("target: %v", err)
 			}
 			c, err := s.checkTarget(ctx, x, t)
@@ -238,7 +255,7 @@ func (s *Service) Change(ctx context.Context, id string, req ChangeRequest) erro
 		}
 	}
 	if req.Workdir != nil {
-		if err := CheckWorkdir(*req.Workdir); err != nil {
+		if err := CheckWorkdir(*req.Workdir, x.Installs()); err != nil {
 			return badRequest("workdir: %v", err)
 		}
 		x.Workdir = *req.Workdir
@@ -253,7 +270,7 @@ func (s *Service) Change(ctx context.Context, id string, req ChangeRequest) erro
 	if req.Phase != nil {
 		switch *req.Phase {
 		case PhaseInstall:
-			if x.Source != SourceInstaller {
+			if !x.Installs() {
 				return badRequest("phase: only an installer runs again")
 			}
 			x.Phase, x.Error = PhaseInstall, ""
@@ -275,6 +292,7 @@ func (s *Service) Change(ctx context.Context, id string, req ChangeRequest) erro
 		// Only what this change touches: a job of the app holds the op.
 		y := r.Apps[i]
 		y.Name, y.Target, y.Workdir, y.Args, y.Phase, y.Error = x.Name, x.Target, x.Workdir, x.Args, x.Phase, x.Error
+		y.Installer = x.Installer
 		return nil
 	})
 	s.mu.Unlock()

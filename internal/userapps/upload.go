@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/jasperaelvoet/vaporos/internal/gamedrive"
@@ -23,6 +24,7 @@ type AddRequest struct {
 	Name      string `json:"name"`
 	Source    string `json:"source"`
 	Disk      string `json:"disk"`
+	FilesDisk string `json:"files_disk"`
 	Files     []File `json:"files"`
 	Installer string `json:"installer"`
 }
@@ -58,22 +60,46 @@ func (s *Service) Add(req AddRequest) (*App, error) {
 	}
 	files := slices.Clone(req.Files)
 	inst := req.Installer
-	if req.Source == SourceInstaller && inst == "" {
-		var ok bool
-		if inst, ok = DefaultInstaller(files); !ok {
-			return nil, badRequest("say which file is the installer")
+	var installers []string
+	if req.Source == SourceInstaller {
+		installers = RankInstallers(req.Source, files)
+		switch {
+		case inst != "" && !slices.Contains(installers, inst):
+			if err := CheckFiles(req.Source, files, inst); err != nil {
+				return nil, badRequest("%v", err)
+			}
+			return nil, badRequest("%q is not an installer VaporOS can run", inst)
+		case len(installers) == 0:
+			return nil, badRequest("no installer: none of the files is an .exe or .msi VaporOS can run")
+		case inst == "":
+			inst = installers[0]
 		}
 	}
 	if err := CheckFiles(req.Source, files, inst); err != nil {
 		return nil, badRequest("%v", err)
 	}
-	disk := gamedrive.Normalize(req.Disk)
+	disk := normalDisk(req.Disk)
 	if disk == "" || !s.placeOK(disk) {
 		return nil, badRequest("%q is no drive apps can go on", req.Disk)
+	}
+	filesDisk := disk
+	if req.FilesDisk != "" {
+		filesDisk = normalDisk(req.FilesDisk)
+		if filesDisk != disk && !Installs(req.Source) {
+			return nil, badRequest("only an installer's files may be kept on another drive")
+		}
+		if filesDisk == "" || !s.placeOK(filesDisk) {
+			return nil, badRequest("%q is no drive apps can go on", req.FilesDisk)
+		}
 	}
 	var total int64
 	for _, f := range files {
 		total += f.Size
+	}
+	need := total
+	if Unpacks(req.Source) {
+		// The archive, and at least as much again unpacked.
+		need = 2 * total
 	}
 	// Steam's files are vapor's: read before the record's lock.
 	taken := s.steamIDs()
@@ -92,7 +118,7 @@ func (s *Service) Add(req AddRequest) (*App, error) {
 				continue
 			}
 			receiving++
-			if x.Disk == disk {
+			if x.FilesDisk == filesDisk {
 				lack += s.lackLocked(x)
 			}
 		}
@@ -102,21 +128,30 @@ func (s *Service) Add(req AddRequest) (*App, error) {
 		if !readSteamJSON().Proton {
 			return refuse(409, "no-proton")
 		}
+		driveRefusal := func(d string) error {
+			return &apiError{409, map[string]any{"reason": "drive", "disk": d}}
+		}
 		uuid, why := s.judge(ms, disk)
 		if why != "" {
-			return refuse(409, "drive")
+			return driveRefusal(disk)
 		}
-		f, err := Folder(disk)
+		filesUUID := uuid
+		if filesDisk != disk {
+			if filesUUID, why = s.judge(ms, filesDisk); why != "" {
+				return driveRefusal(filesDisk)
+			}
+		}
+		f, err := Folder(filesDisk)
 		if err != nil {
-			return refuse(409, "drive")
+			return driveRefusal(filesDisk)
 		}
 		free, err := s.free(f.Base)
 		if err != nil {
-			return refuse(409, "drive")
+			return driveRefusal(filesDisk)
 		}
 		room := max(int64(min(free, 1<<62))-Reserve(f.System), 0)
-		if need := total + lack; need > room {
-			return &apiError{507, map[string]any{"code": ErrNoSpace, "need": need, "free": room}}
+		if need := need + lack; need > room {
+			return &apiError{507, map[string]any{"code": ErrNoSpace, "need": need, "free": room, "disk": filesDisk}}
 		}
 		id, err := NewID(r, nil)
 		if err != nil {
@@ -127,14 +162,12 @@ func (s *Service) Add(req AddRequest) (*App, error) {
 			return err
 		}
 		phase := PhasePlay
-		if req.Source == SourceInstaller {
+		if Installs(req.Source) {
 			phase = PhaseInstall
-		} else {
-			inst = ""
 		}
 		a = &App{ID: id, Key: key, Name: name, Kind: KindWindows, Source: req.Source, Disk: disk, UUID: uuid,
-			Files: files, Installer: inst, State: StateReceiving, Phase: phase, Args: []string{},
-			Candidates: []Candidate{}, Created: Timestamp(s.now())}
+			FilesDisk: filesDisk, FilesUUID: filesUUID, Files: files, Installer: inst, Installers: nonNil(installers),
+			State: StateReceiving, Phase: phase, Args: []string{}, Candidates: []Candidate{}, Created: Timestamp(s.now())}
 		if err := a.Validate(); err != nil {
 			return badRequest("%v", err)
 		}
@@ -183,40 +216,73 @@ func (s *Service) lackLocked(x *App) int64 {
 }
 
 // makeRoot makes a's root as vapor's: the root 0700, the folders above
-// and in it 0755, files/ with each upload's folder and each empty file
-// complete, .vaporos/start and on a game drive the marker.
+// and in it 0755, on a game drive the marker, then .vaporos/start; and
+// files/ with each upload's folder and each empty file complete, in the
+// root or, for a split app, in its files root (its own marker first).
 func (s *Service) makeRoot(a *App) error {
 	p, err := a.Place()
 	if err != nil {
 		return err
 	}
-	if err := gamerfs.MkdirAll(p.Base, path.Dir(p.Rel), 0o755, s.uid, s.gid); err != nil {
+	// Each root's marker comes right after its folder: a root a failed add
+	// leaves is then one removal finds as this drive's and trashes.
+	if err := s.makeDir(p); err != nil {
 		return err
 	}
-	if err := gamerfs.MkdirAll(p.Base, p.Rel, 0o700, s.uid, s.gid); err != nil {
-		return err
-	}
-	if err := gamerfs.MkdirAll(p.Base, path.Join(p.Rel, filesDir), 0o755, s.uid, s.gid); err != nil {
-		return err
-	}
-	for _, f := range a.Files {
-		rel := filesRel(p, f.Path)
-		if err := gamerfs.MkdirAll(p.Base, path.Dir(rel), 0o755, s.uid, s.gid); err != nil {
+	if !p.System {
+		if err := gamedrive.WriteMarker(p, a.UUID, s.uid, s.gid); err != nil {
 			return err
-		}
-		if f.Size == 0 {
-			if err := gamerfs.WriteFile(p.Base, rel, nil, 0o644, s.uid, s.gid, gamerfs.DirPerm(0o755)); err != nil {
-				return err
-			}
 		}
 	}
 	if err := gamerfs.WriteFile(p.Base, path.Join(p.Rel, StartRel), nil, 0o644, s.uid, s.gid, gamerfs.DirPerm(0o755)); err != nil {
 		return err
 	}
-	if !p.System {
-		return gamedrive.WriteMarker(p, a.UUID, s.uid, s.gid)
+	fp, err := a.FilesPlace()
+	if err != nil {
+		return err
+	}
+	if a.Split() {
+		if err := s.makeDir(fp); err != nil {
+			return err
+		}
+		if !fp.System {
+			if err := gamedrive.WriteMarker(fp, a.FilesUUID, s.uid, s.gid); err != nil {
+				return err
+			}
+		}
+	}
+	if err := gamerfs.MkdirAll(fp.Base, path.Join(fp.Rel, filesDir), 0o755, s.uid, s.gid); err != nil {
+		return err
+	}
+	for _, f := range a.Files {
+		rel := filesRel(fp, f.Path)
+		if err := gamerfs.MkdirAll(fp.Base, path.Dir(rel), 0o755, s.uid, s.gid); err != nil {
+			return err
+		}
+		if f.Size == 0 {
+			if err := gamerfs.WriteFile(fp.Base, rel, nil, 0o644, s.uid, s.gid, gamerfs.DirPerm(0o755)); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
+}
+
+// makeDir makes a root's folder p: the folders above it 0755, it 0700.
+func (s *Service) makeDir(p gamedrive.Place) error {
+	if err := gamerfs.MkdirAll(p.Base, path.Dir(p.Rel), 0o755, s.uid, s.gid); err != nil {
+		return err
+	}
+	return gamerfs.MkdirAll(p.Base, p.Rel, 0o700, s.uid, s.gid)
+}
+
+// normalDisk is disk as the record spells it, "" for no place.
+func normalDisk(disk string) string {
+	p, err := folders().For(disk)
+	if err != nil {
+		return ""
+	}
+	return p.Disk
 }
 
 // Chunk writes body at offset into file n of app id (docs/CONTRACTS.md
@@ -316,13 +382,13 @@ func (s *Service) Chunk(id string, n int, offset int64, body io.Reader) (int64, 
 	if err != nil {
 		return 0, err
 	}
-	if _, err := Locate(ms, a); err != nil {
+	if _, err := LocateFiles(ms, a); err != nil {
 		if code := gamedrive.CodeOf(err); code == CodeNotConnected || code == CodeFilesMissing {
 			return 0, refuse(409, code)
 		}
 		return 0, err
 	}
-	p, err := a.Place()
+	p, err := a.FilesPlace()
 	if err != nil {
 		return 0, err
 	}
@@ -441,13 +507,13 @@ func (s *Service) completeAt(a *App, n int) error {
 	if err != nil {
 		return err
 	}
-	if _, err := Locate(ms, a); err != nil {
+	if _, err := LocateFiles(ms, a); err != nil {
 		if code := gamedrive.CodeOf(err); code == CodeNotConnected || code == CodeFilesMissing {
 			return refuse(409, code)
 		}
 		return err
 	}
-	p, err := a.Place()
+	p, err := a.FilesPlace()
 	if err != nil {
 		return err
 	}
@@ -544,15 +610,18 @@ func (s *Service) Finish(id string) (*App, error) {
 			return &apiError{404, map[string]any{"error": "no such app"}}
 		}
 		x.State, x.Error = StateReady, ""
-		if x.Source == SourceZip {
+		if x.Unpacks() {
 			x.State = StateUnpacking
 		}
-		if x.ScannedAt == "" {
+		var bytes int64
+		for _, f := range x.Files {
+			bytes += f.Size
+		}
+		if x.Split() {
+			x.FilesUsed = bytes
+		} else if x.ScannedAt == "" {
 			// used is the uploads' bytes until a scan counts them all.
-			x.Used = 0
-			for _, f := range x.Files {
-				x.Used += f.Size
-			}
+			x.Used = bytes
 		}
 		out = x.Clone()
 		return nil
@@ -564,20 +633,20 @@ func (s *Service) Finish(id string) (*App, error) {
 		return nil, err
 	}
 	st.received = nil
-	switch out.Source {
-	case SourceZip:
+	switch {
+	case out.Unpacks():
 		st.op, st.job = "unpack", &Job{Kind: "unpack"}
-	case SourceExe, SourceFolder:
+	case out.Portable():
 		st.op, st.job = "scan", &Job{Kind: "scan"}
 	default:
 		st.op = ""
 	}
 	s.mu.Unlock()
 	s.changed()
-	switch out.Source {
-	case SourceZip:
+	switch {
+	case out.Unpacks():
 		s.background(func(ctx context.Context) { s.unpackThenScan(ctx, id) })
-	case SourceExe, SourceFolder:
+	case out.Portable():
 		s.background(func(ctx context.Context) { s.scanReady(ctx, id) })
 	}
 	return out, nil
@@ -601,13 +670,13 @@ func (s *Service) complete(id string, a *App, st *appState) error {
 	if err != nil {
 		return err
 	}
-	if _, err := Locate(ms, a); err != nil {
+	if _, err := LocateFiles(ms, a); err != nil {
 		if code := gamedrive.CodeOf(err); code == CodeNotConnected || code == CodeFilesMissing {
 			return refuse(409, code)
 		}
 		return err
 	}
-	p, err := a.Place()
+	p, err := a.FilesPlace()
 	if err != nil {
 		return err
 	}
@@ -628,8 +697,9 @@ func (s *Service) background(f func(ctx context.Context)) {
 	}()
 }
 
-// unpackThenScan unpacks a zip app (its op is "unpack") and then scans
-// it; a failed unpack leaves the app failed.
+// unpackThenScan unpacks an archive app (its op is "unpack"), then scans
+// a portable one or lists a setup's installers; a failed unpack leaves
+// the app failed.
 func (s *Service) unpackThenScan(ctx context.Context, id string) {
 	s.mu.Lock()
 	r, err := s.load()
@@ -645,20 +715,20 @@ func (s *Service) unpackThenScan(ctx context.Context, id string) {
 		return
 	}
 	// A game drive that is not there leaves an empty mount point, where the
-	// zip is missing too: the unpack waits for the drive.
+	// archive is missing too: the unpack waits for the drive.
 	ms, err := s.mounts()
 	if err == nil {
-		_, err = Locate(ms, a)
+		_, err = LocateFiles(ms, a)
 	}
 	if err != nil {
 		log.Printf("apps: %s: the unpack waits for its drive: %v", id, err)
 		s.end(id) // stays unpacking: resume runs it once the drive is back
 		return
 	}
-	if p, perr := a.Place(); perr == nil {
+	if p, perr := a.FilesPlace(); perr == nil {
 		if _, zerr := fileSize(p.Base, filesRel(p, a.Files[0].Path)); errors.Is(zerr, fs.ErrNotExist) {
-			// The command deletes the zip last: this one was unpacked.
-			s.unpacked(ctx, id)
+			// The command deletes the archive last: this one was unpacked.
+			s.unpackedBefore(ctx, a)
 			return
 		}
 	}
@@ -681,58 +751,130 @@ func (s *Service) unpackThenScan(ctx context.Context, id string) {
 			s.changed()
 		}
 	}
-	err = s.runJob(ctx, "unpack", unpackLimit, []string{"unpack", "--root", a.Root(), "--zip", a.Files[0].Path}, nil, progress)
+	var res UnpackResult
+	err = s.runJob(ctx, "unpack", unpackLimit(a.Files[0].Size),
+		[]string{"unpack", "--files-root", a.FilesRoot(), "--archive=" + a.Files[0].Path}, &res, progress)
 	if err != nil {
-		code := refusedCode(err)
-		log.Printf("apps: %s: unpacking: %v", id, err)
-		if ctx.Err() != nil || code == CodeNotConnected || code == CodeFilesMissing {
-			// vosd stops, or the drive went: it stays unpacking, and the
-			// next start or the drive's return unpacks again.
-			s.end(id)
-			return
-		}
-		if code != ErrBadArchive && code != ErrNoSpace {
-			code = ErrUnpackFailed
-		}
-		s.mu.Lock()
-		_, serr := s.change(func(r *Record) error {
-			if x := r.Find(id); x != nil {
-				x.State, x.Error = StateFailed, code
-			}
-			return nil
-		})
-		s.mu.Unlock()
-		if serr != nil {
-			log.Printf("apps: %s: %v", id, serr)
-		}
+		s.unpackFailed(ctx, id, err)
+		return
+	}
+	s.unpacked(ctx, id, &res)
+}
+
+// unpackedBefore goes on with an app whose archive is gone: a portable
+// one is scanned, a setup's installers are listed again first.
+func (s *Service) unpackedBefore(ctx context.Context, a *App) {
+	if a.Source != SourceInstallerArchive {
+		s.unpacked(ctx, a.ID, nil)
+		return
+	}
+	var res UnpackResult
+	err := s.runJob(ctx, "installers", scanLimit, []string{"installers", "--files-root", a.FilesRoot()}, &res, nil)
+	if err != nil {
+		s.unpackFailed(ctx, a.ID, err)
+		return
+	}
+	s.unpacked(ctx, a.ID, &res)
+}
+
+// unpackFailed records a failed unpack: the app is failed with its code,
+// unless vosd stops or the drive went, when it stays unpacking for the
+// next start or the drive's return.
+func (s *Service) unpackFailed(ctx context.Context, id string, err error) {
+	code := refusedCode(err)
+	log.Printf("apps: %s: unpacking: %v", id, err)
+	if ctx.Err() != nil || code == CodeNotConnected || code == CodeFilesMissing {
 		s.end(id)
 		return
 	}
-	s.unpacked(ctx, id)
-}
-
-// unpacked makes a zip app ready and scans it.
-func (s *Service) unpacked(ctx context.Context, id string) {
+	switch code {
+	case ErrBadArchive, ErrNoSpace, ErrUDFDisc, ErrMultiPart:
+	default:
+		code = ErrUnpackFailed
+	}
 	s.mu.Lock()
-	_, err := s.change(func(r *Record) error {
+	_, serr := s.change(func(r *Record) error {
 		if x := r.Find(id); x != nil {
-			x.State, x.Error = StateReady, ""
+			x.State, x.Error = StateFailed, code
 		}
 		return nil
 	})
-	if st := s.states[id]; st != nil {
+	s.mu.Unlock()
+	if serr != nil {
+		log.Printf("apps: %s: %v", id, serr)
+	}
+	s.end(id)
+}
+
+// unpacked records an unpack's result (nil: not known, the archive was
+// gone): a portable app is ready and scanned; a setup's is ready in phase
+// install with the installers found, or failed with no-installer.
+func (s *Service) unpacked(ctx context.Context, id string, res *UnpackResult) {
+	scan := false
+	s.mu.Lock()
+	_, err := s.change(func(r *Record) error {
+		x := r.Find(id)
+		if x == nil {
+			return nil
+		}
+		if res != nil {
+			if x.Split() {
+				x.FilesUsed = max(res.Bytes, 0)
+			} else {
+				x.Used = max(res.Bytes, 0)
+			}
+		}
+		x.State, x.Error = StateReady, ""
+		if x.Source != SourceInstallerArchive {
+			scan = true
+			return nil
+		}
+		var list []string
+		if res != nil {
+			list = CleanInstallers(res.Installers)
+		}
+		if len(list) == 0 {
+			x.State, x.Error, x.Installer, x.Installers = StateFailed, ErrNoInstaller, "", []string{}
+			return nil
+		}
+		x.Phase, x.Installers, x.Installer = PhaseInstall, list, list[0]
+		return nil
+	})
+	if st := s.states[id]; st != nil && scan && err == nil {
 		st.op, st.job = "scan", &Job{Kind: "scan"}
 	}
 	s.mu.Unlock()
 	if err != nil {
 		log.Printf("apps: %s: %v", id, err)
 	}
+	if !scan || err != nil {
+		s.end(id)
+		return
+	}
 	s.changed()
 	s.scanReady(ctx, id)
 }
 
-// resume unpacks again a zip whose unpack vosd's stop cut short, or whose
-// drive was not there: the command starts over, and a zip gone from a
+// CleanInstallers keeps, in their order, the installers an unpack of a
+// setup's archive reported that the record takes: in setup/, at most
+// MaxSetupDepth deep, a path cmd takes, once case aside, at most
+// MaxInstallers and MaxInstallersBytes.
+func CleanInstallers(list []string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, p := range list {
+		if !strings.HasPrefix(p, setupDir+"/") || strings.Count(p, "/")+1 > MaxSetupDepth ||
+			CheckInstallerPath(p) != nil || seen[foldKey(p)] {
+			continue
+		}
+		seen[foldKey(p)] = true
+		out = append(out, p)
+	}
+	return capInstallers(out)
+}
+
+// resume unpacks again an archive whose unpack vosd's stop cut short, or whose
+// drive was not there: the command starts over, and an archive gone from a
 // drive that is there was unpacked. sweep runs it at start and whenever
 // the connected drives change.
 func (s *Service) resume() {
@@ -780,32 +922,54 @@ func (s *Service) repair() {
 	}
 }
 
-// repairOne mends a (its op "add" held) and reports whether it removed it.
+// repairOne mends a (its op "add" held) and reports whether it removed
+// it: with both its roots' drives there, a root that is missing means the
+// add never got its 201; otherwise the start file and markers are made
+// again.
 func (s *Service) repairOne(ms []gamedrive.Mount, a *App) bool {
-	p, err := a.Place()
-	if err != nil {
-		return false
+	type root struct {
+		p    gamedrive.Place
+		uuid string
 	}
-	if _, err := gamedrive.OnDrive(ms, p, a.UUID); err != nil {
-		return false // its drive is away: nothing is known
-	}
-	if err := gamerfs.StatDir(p.Base, p.Rel); errors.Is(err, fs.ErrNotExist) {
-		log.Printf("apps: %s: its folder was never made; removing it", a.ID)
-		s.mu.Lock()
-		s.states[a.ID].op = ""
-		s.mu.Unlock()
-		if err := s.remove(a.ID); err != nil {
-			log.Printf("apps: %s: %v", a.ID, err)
+	var roots []root
+	for _, f := range []func() (gamedrive.Place, error){a.Place, a.FilesPlace} {
+		p, err := f()
+		if err != nil {
 			return false
 		}
-		return true
-	} else if err != nil {
-		return false
+		roots = append(roots, root{p, a.UUID})
 	}
+	roots[1].uuid = a.FilesUUID
+	if !a.Split() {
+		roots = roots[:1]
+	}
+	for _, r := range roots {
+		if _, err := gamedrive.OnDrive(ms, r.p, r.uuid); err != nil {
+			return false // its drive is away: nothing is known
+		}
+	}
+	for _, r := range roots {
+		err := gamerfs.StatDir(r.p.Base, r.p.Rel)
+		if errors.Is(err, fs.ErrNotExist) {
+			log.Printf("apps: %s: its folder on %s was never made; removing it", a.ID, r.p.Name)
+			s.mu.Lock()
+			s.states[a.ID].op = ""
+			s.mu.Unlock()
+			if err := s.remove(a.ID); err != nil {
+				log.Printf("apps: %s: %v", a.ID, err)
+				return false
+			}
+			return true
+		} else if err != nil {
+			return false
+		}
+	}
+	p := roots[0].p
 	_, serr := fileSize(p.Base, path.Join(p.Rel, StartRel))
 	_, lerr := Locate(ms, a)
-	if serr != nil || lerr != nil {
-		log.Printf("apps: %s: making the rest of its folder again", a.ID)
+	_, ferr := LocateFiles(ms, a)
+	if serr != nil || lerr != nil || ferr != nil {
+		log.Printf("apps: %s: making the rest of its folders again", a.ID)
 		if err := s.makeRoot(a); err != nil {
 			log.Printf("apps: %s: %v", a.ID, err)
 		}

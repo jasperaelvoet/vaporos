@@ -102,7 +102,7 @@ func applyScan(x *App, res *ScanResult, now string, mode scanMode) {
 	budget := MaxCandidateBytes
 	for _, c := range res.Candidates {
 		c.Args = nonNil(c.Args)
-		if c.Candidate.Validate() != nil || len(x.Candidates) == MaxCandidates {
+		if c.Candidate.validate(x.Installs()) != nil || len(x.Candidates) == MaxCandidates {
 			continue
 		}
 		b, err := json.Marshal(c.Candidate)
@@ -140,7 +140,7 @@ func applyScan(x *App, res *ScanResult, now string, mode scanMode) {
 		}
 	case scanAgain:
 		if x.Target == "" && x.Phase == PhasePlay {
-			if c, ok := AutoPick(found, !x.Portable()); ok {
+			if c, ok := AutoPick(found, x.Installs()); ok {
 				pick(c)
 			}
 		}
@@ -304,6 +304,9 @@ func (s *Service) remove(id string) error {
 
 // clearLeftovers moves each leftover root on a drive that is there with
 // its UUID into the trash and purges it; a root that is gone just goes.
+// On a game drive the root's marker must hold that UUID too: a folder
+// whose marker is missing or another's is left alone, and the leftover
+// goes.
 func (s *Service) clearLeftovers(ms []gamedrive.Mount) {
 	s.mu.Lock()
 	r, err := s.load()
@@ -324,6 +327,15 @@ func (s *Service) clearLeftovers(ms []gamedrive.Mount) {
 		}
 		if !p.System {
 			if _, err := gamedrive.OnDrive(ms, p, l.UUID); err != nil {
+				continue
+			}
+			if err := gamerfs.StatDir(p.Base, p.Rel); errors.Is(err, fs.ErrNotExist) {
+				done = append(done, l)
+				continue
+			}
+			if _, err := gamedrive.Locate(ms, p, l.UUID); err != nil {
+				log.Printf("apps: %s: its folder on %s is not this drive's (%v); left as it is", l.ID, p.Name, err)
+				done = append(done, l)
 				continue
 			}
 		}
@@ -459,9 +471,9 @@ func (s *Service) orphan(f gamedrive.Place, id string) {
 }
 
 // collect removes each app that received nothing for 7 days: the newest
-// modification time of its files, else its creation. An app whose drive
-// is not there, or whose files cannot be read, is kept: its age is not
-// known.
+// modification time of its files, else its creation. An app whose files'
+// drive is not there, or whose files cannot be read, is kept: its age is
+// not known.
 func (s *Service) collect() {
 	s.mu.Lock()
 	r, err := s.load()
@@ -486,10 +498,10 @@ func (s *Service) collect() {
 		if err != nil {
 			continue
 		}
-		if _, err := Locate(ms, a); err != nil {
+		if _, err := LocateFiles(ms, a); err != nil {
 			continue
 		}
-		p, err := a.Place()
+		p, err := a.FilesPlace()
 		if err != nil {
 			continue
 		}

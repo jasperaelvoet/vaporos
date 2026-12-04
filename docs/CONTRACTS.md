@@ -47,7 +47,7 @@ multi-call:
 | `vos ext coolercontrol prepare` / `fans snapshot` / `fans restore` | the steps of the CoolerControl extension's `coolercontrold.service`, as root (see Extensions, CoolerControl): exit 0, 1 on failure (a failed `prepare` stops the start), 2 on bad arguments |
 | `vos ext star-citizen fetch-installer --prefix DIR` | as `vapor` (it refuses as root), run by the star-citizen helper's install: downloads the RSI Launcher's installer that the publisher's `latest.yml` names into `DIR/installer/`, resuming and checking it, and prints `{"installer","version"}` (see Extensions, Star Citizen). DIR must be the prefix `state.json` records for a setup (not marked `removed`), its files in reach. When it refuses, the detail goes to stderr and then one line to stdout, `{"refused":"<code>"}` with one of its codes, which Install shows as that code's sentence; nothing else it prints reaches the card. Exit 0, 1 on failure, 2 on bad arguments |
 | `vos ext truckersmp sync\|mp ets2\|ats\|handoff ets2\|ats ID NONCE\|setup\|copy-profiles` | TruckersMP's own commands, as `vapor` only (exit 2 as root or on bad arguments; see Extensions, TruckersMP): `sync` brings the mod's files up to date and prints `{"bytes":N,"total":N}` lines (`total` 0 while the whole size is not known; exit 3 while another sync runs, 4 when the version API does not vouch for a wanted game's core library, 5 when the files do not fit, after a `{"short":N}` line); `mp` starts multiplayer through Steam; `handoff` is what `mp` runs in the transient unit; `setup` copies the injector into the home data area; `copy-profiles` copies the Linux builds' profiles into the Proton prefixes. Exit 0, or 1 with the reason as the last line on stderr |
-| `vos apps unpack --root R --zip REL` / `scan --root R [--check REL]` / `purge --dir D` | Apps' own commands, as `vapor` only (exit 2 as root or on bad arguments), which vosd runs through `sysd.GamerCommand` (`sysd.AsGamer`'s `runuser`) so that root never reads an archive, a `.lnk` or a prefix's tree (see Apps). R must be the root of an app apps.json records, and D a trash folder (`.trash-<id>-<n>`) in a place's `apps/` folder, on a drive that is connected (as Apps, *Places*, judges it). `unpack` extracts the zip `R/files/REL` into `R/files/` (Apps, *Unpack*), with `{"bytes":N,"total":N}` progress lines on stderr, and prints `{}`; `scan` prints `{"candidates":[…],"used":N}` (Apps, *Scan*; each candidate with `"new":true` when it, or its `.lnk`, was modified after `.vaporos/installing`, which vosd's pick goes by and does not record), with `--check` only `{"candidate":{…}}` for the one program REL, which a person typed; `purge` deletes D (`rm -rf --one-file-system`, done in Go on descriptors) and prints `{}`, also when D is gone already. When one refuses, it writes the detail to stderr and then `{"refused":"<code>"}` to stdout, one of its codes: `drive-not-connected` or `files-missing` (the place's judgement; `purge` only checks that the drive is mounted at its folder), `unpack`'s `bad-archive`, `no-space` and `unpack-failed`, `scan`'s `scan-failed` and `--check`'s `not-a-program`, and `purge`'s `purge-failed`. Exit 0, 1 when it refuses or fails |
+| `vos apps unpack --files-root R --archive=REL` / `installers --files-root R` / `scan --root R [--check REL]` / `purge --dir D` / `bsdtar` | Apps' own commands, as `vapor` only (exit 2 as root or on bad arguments), which vosd runs through `sysd.GamerCommand` (`sysd.AsGamer`'s `runuser`) so that root never reads an archive, a `.lnk` or a prefix's tree (see Apps). R must be the files root (`unpack`, `installers`) or the root (`scan`) of an app apps.json records, REL is given in the `--archive=REL` form only, and D a trash folder (`.trash-<id>-<n>`) in a place's `apps/` folder, on a drive that is connected (as Apps, *Places*, judges it; each command judges the place it matched). `unpack` unpacks the archive `R/files/REL` (Apps, *Unpack*), with `{"bytes":N,"total":N}` progress lines on stderr (`total` 0 when only the bytes written are known), and prints `{"bytes":N}`, with `"installers":[…]` for an `installer-archive` app; `installers` lists an `installer-archive` app's `files/setup/` again and prints `{"bytes":N,"installers":[…]}`; `scan` prints `{"candidates":[…],"used":N}` (Apps, *Scan*; each candidate with `"new":true` when it, or its `.lnk`, was modified after `.vaporos/installing`, which vosd's pick goes by and does not record), with `--check` only `{"candidate":{…}}` for the one program REL, which a person typed; `purge` deletes D (`rm -rf --one-file-system`, done in Go on descriptors) and prints `{}`, also when D is gone already; `bsdtar [--zip]` is `unpack`'s sandboxed re-exec (`/proc/self/exe apps bsdtar`, the archive as fd 3; Apps, *Unpack*), which only `unpack` runs, writes nothing to stderr and execs `/usr/bin/bsdtar` (exit 125 when its sandbox cannot be set up). When one refuses, it writes the detail to stderr and then `{"refused":"<code>"}` to stdout, one of its codes: `drive-not-connected` or `files-missing` (the place's judgement; `purge` only checks that the drive is mounted at its folder), `unpack`'s `bad-archive`, `udf-disc`, `multi-part`, `no-space` and `unpack-failed`, `installers`' `unpack-failed`, `scan`'s `scan-failed` and `--check`'s `not-a-program`, and `purge`'s `purge-failed`. Exit 0, 1 when it refuses or fails |
 | `vos index IMAGE` | writes `IMAGE.idx`, the block index of a root image (the build runs it; see "Block index") |
 | `vos steam prepare [--unwrap]` | as `vapor`, before every start of Steam and after every stop (`vos-gamescope.service`), and from vosd when `dispatcher` turns false and that unit is down or stops within 30 s: brings Steam's files in line with `/var/lib/vos/ext/steam.json` (compatibility tools, launch options through `vos ext launch`, shortcuts and their art, branches) within 5 s; `--unwrap` takes the dispatcher and VaporOS's compatibility tools back out, which vosd runs right before a restart or power off of its own whose next start goes back to a VaporOS built before extensions (see Extensions, Steam, Going back). Does nothing as root; exit 0, 2 on bad arguments |
 | `vos-generator` (argv[0], systemd generator symlink) | mount units and SSH from config.json; wants for the services of mounted extensions and the trial drop-in (see Units) |
@@ -89,8 +89,8 @@ The build embeds the version with `-ldflags "-X main.version=… -X main.commit=
 | `~vapor/.local/share/vaporos/ext/truckersmp/` | `vos ext truckersmp` | TruckersMP's home data area: `bin/truckersmp-cli.exe`, the mod in `files/`, `manifest.json`, `partial/`, `.sync.lock` (see Extensions, TruckersMP) |
 | `/var/lib/vos/ext/data/truckersmp/branch.json` | vosd | the Steam branch each game stays on for TruckersMP (see Extensions, TruckersMP) |
 | `/var/lib/vos/apps.json` | vosd | the apps people added, their files, places, phases and programs, and the Steam keys given up (root's, 0644; see Apps) |
-| `~vapor/.local/share/vaporos/apps/<id>/` | vosd, `vos apps`, the Apps hook, Proton | an app's root on the system drive: its uploads in `files/`, its Proton prefix, `.vaporos/` (see Apps, *Places*); trash beside it as `.trash-<id>-<n>` |
-| `/var/mnt/<name>/VaporOS/apps/<id>/` | vosd, `vos apps`, the Apps hook, Proton | an app's root on a game drive, as on the system drive, with the drive's marker `.vaporos-drive` |
+| `~vapor/.local/share/vaporos/apps/<id>/` | vosd, `vos apps`, the Apps hook, Proton | an app's root on the system drive: its uploads in `files/`, its Proton prefix, `.vaporos/` (see Apps, *Places*); or a split app's files root there, `files/` only; trash beside it as `.trash-<id>-<n>` |
+| `/var/mnt/<name>/VaporOS/apps/<id>/` | vosd, `vos apps`, the Apps hook, Proton | an app's root, or a split app's files root, on a game drive, as on the system drive, with the drive's marker `.vaporos-drive` |
 | `/run/vos/ext-trial-ok` | `vos health` | the number of the set whose extension trial passed health this boot (one line, written atomically), so vosd can promote it when health could not (see Health) |
 | `/run/modprobe.d/vos-ext.conf` | initramfs | kernel module options of the mounted extensions |
 | `/run/systemd/system.conf.d/50-vos-trial.conf` | initramfs | `[Manager]` `RuntimeWatchdogSec=60s`, on trial boots only (see Extensions, Trial and promotion) |
@@ -108,7 +108,7 @@ Tests override these through the package variables in `internal/config`.
 
 - `vapor` (uid/gid 1000) is created by sysusers. It is in groups `input render video seat audio`, has no password, lingers, and its home is `/var/home/vapor`. It runs gamescope, Steam, Sunshine and PipeWire as user units.
 - `vosd` (root) reads and writes under `/var/home/vapor` and `/run/user/1000` only through `internal/gamerfs`: no symlink is followed in any component, every step is relative to a directory descriptor, and only regular files are read (bounded, non-blocking). The same holds in an app's root on a game drive (see Apps), reached from the drive's mount point. An upload's chunks are written in place through `gamerfs.OpenWriteAt(root, rel, perm, uid, gid)`: it opens the file `O_WRONLY|O_CREAT|O_NOFOLLOW` beneath root (the directories walked as descriptors and made as uid's when missing, 0700 unless the caller names a mode; with `gamerfs.NoMkdir()` a missing directory is an error instead, as for an upload's chunks, so a drive unmounted between the place's judgement and the write never gets folders in its empty mount point), sets uid, gid and perm through the descriptor when it created the file, and refuses a file that is not regular, has more than one link or is not uid's; it never truncates on open, so writes go to the offset the caller gives.
-- Archives, `.lnk` files and the trees inside Proton prefixes are read only as `vapor` (`vos apps unpack`, `scan` and `purge`, through `sysd.GamerCommand`; see Apps): in an app's root vosd as root makes the folders, writes the uploads, `.vaporos/start` and the marker, moves the root into the trash, and looks at nothing but whether the root is a directory reached without a symlink (`gamerfs.StatDir`, which reads no entries), the marker, and the sizes and modification times of the uploads and of `.vaporos/installing`, all through gamerfs.
+- Archives, `.lnk` files and the trees inside Proton prefixes are read only as `vapor` (`vos apps unpack`, `installers`, `scan` and `purge`, through `sysd.GamerCommand`; see Apps), and libarchive reads an archive only in `vos apps bsdtar`, as `vapor` too, with no_new_privs, Landlock, a seccomp filter and resource limits (Apps, *Unpack*): in an app's roots vosd as root makes the folders, writes the uploads, `.vaporos/start` and the marker, moves the root into the trash, and looks at nothing but whether the root is a directory reached without a symlink (`gamerfs.StatDir`, which reads no entries), the marker, and the sizes and modification times of the uploads and of `.vaporos/installing`, all through gamerfs.
 - `root` is locked.
 - The web admin is `admin`, with the password in `auth.json` only (not a Unix account). Passwords are 8–1024 characters (`auth.ValidatePassword`), everywhere a password is set.
 - Debug images (`image.json.debug=true`) autologin root on the ttyS0 serial console. Release images have no gettys at all.
@@ -2066,8 +2066,9 @@ already 1048576.
 
 Apps are Windows games and programs a person adds themself
 (`internal/userapps`, installed systems only; the page `/system/apps`): an
-installer (`.exe` or `.msi`, multi-part GOG and Inno setups included) or a
-portable program (one `.exe`, a zip or a folder), uploaded from a browser.
+installer (`.exe` or `.msi`, multi-part GOG and Inno setups included, as
+loose files, a folder such as a repack's, or inside an archive) or a portable
+program (one `.exe`, an archive or a folder), uploaded from a browser.
 Each app gets its own Proton prefix (never shared) on the system drive or a
 game drive, and its own Steam shortcut, owned by `apps`, an owner built into
 `vos` (no extension, nothing to mount) and run with Steam's default
@@ -2075,8 +2076,11 @@ compatibility tool, CachyOS Proton. The tile's first start runs the
 installer under Proton in the streamed session; VaporOS then looks at what
 got installed, and from then on the tile starts the installed program. Not
 done: native Linux programs, Steam art, a download from a URL or a copy from
-a USB stick, archives other than zip, a per-app Proton or `UMU_ID`, moving
-an app to another drive, stopping a program from VaporOS.
+a USB stick, multi-part archives, UDF-only disc images, `.bin`/`.cue` and
+`.mdf` images, encrypted archives, games on several discs, games that check
+for their disc and copy protection, 16-bit installers, a per-app Proton or
+`UMU_ID`, moving an app to another drive, deleting an installer once its
+game is installed, stopping a program from VaporOS.
 
 **Record** (`/var/lib/vos/apps.json`, `config.AppsFile()`; root's, 0644, so
 the launch hook reads it as `vapor`; written by vosd only, atomically, at
@@ -2086,12 +2090,13 @@ most 1 MiB, schema 1, unknown fields rejected):
  "retired":["apps/aq3x7kd2mwp"],
  "leftovers":[{"disk":"/var/mnt/SATA1TB","uuid":"<fs uuid>","id":"ab2cd3ef4gh"}],
  "apps":[{"id":"aq3x7kd2mwp","key":"aq3x7kd2mwp-1","name":"Heroes of Might and Magic 3","kind":"windows",
-          "source":"installer","disk":"/var/mnt/SATA1TB","uuid":"<fs uuid>",
+          "source":"installer","disk":"/var","uuid":"","files_disk":"/var/mnt/SATA1TB","files_uuid":"<fs uuid>",
           "files":[{"path":"setup_heroes_3_(12345).exe","size":1234567},{"path":"setup_heroes_3_(12345)-1.bin","size":987654321}],
-          "installer":"setup_heroes_3_(12345).exe","state":"ready","error":"","phase":"play",
+          "installer":"setup_heroes_3_(12345).exe","installers":["setup_heroes_3_(12345).exe"],
+          "state":"ready","error":"","phase":"play",
           "target":"pfx/drive_c/GOG Games/HoMM 3 Complete/HEROES3.exe","workdir":"pfx/drive_c/GOG Games/HoMM 3 Complete","args":[],
           "candidates":[{"target":"…","workdir":"…","args":[],"label":"Heroes of Might and Magic 3","from":"start-menu"}],
-          "used":1987654321,"created":"2026-12-03T10:00:00Z","scanned_at":"2026-12-03T10:40:00Z","installed_at":"2026-12-03T10:40:00Z"}]}
+          "used":1987654321,"files_used":988888888,"created":"2026-12-03T10:00:00Z","scanned_at":"2026-12-03T10:40:00Z","installed_at":"2026-12-03T10:40:00Z"}]}
 ```
 - `id`: `^a[a-z2-7]{10}$`, made from `crypto/rand` and never changed; it names
   the app's folder and its routes, and is none that `apps`, `retired` or
@@ -2107,41 +2112,64 @@ most 1 MiB, schema 1, unknown fields rejected):
 - `name`: trimmed, 1–60 characters and at most 128 bytes of valid UTF-8, no
   control characters (prepare takes a shortcut name of up to 128 bytes).
 - `kind`: `windows`, the only kind.
-- `source`, `files`, `installer`: see *Files*.
-- `disk`, `uuid`: see *Places*.
-- `state`: `receiving` (files still to come), `unpacking` (a zip is being
-  extracted), `ready`, or `failed` (the unpack failed: only removing the app
-  ends it). `error`: the code of the last problem (`""` when none):
-  `bad-archive`, `no-space`, `unpack-failed`, `nothing-found`,
+- `source`, `files`, `installer`, `installers`: see *Files*.
+- `disk`, `uuid`, `files_disk`, `files_uuid`: see *Places*.
+- `state`: `receiving` (files still to come), `unpacking` (an archive is
+  being unpacked), `ready`, or `failed` (the unpack failed, or found no
+  installer: only removing the app ends it); `unpacking` and `failed` only
+  for a source that unpacks. `error`: the code of the last problem (`""`
+  when none): `bad-archive`, `udf-disc`, `multi-part`, `unpack-failed`
+  (these four only for a source that unpacks), `no-space`, `no-installer`
+  (only an `installer-archive` app that is `failed`), `nothing-found`,
   `scan-failed`; the next step that works clears it (choosing a program,
   PUT `target`, or running the installer again clears `nothing-found` and
   `scan-failed`).
-- `phase`: `install` while the tile's start runs the installer (an
-  installer source until an install run left something to start), `play`
-  once it starts `target` (a portable source from the start).
+- `phase`: `install` while the tile's start runs the installer (a source
+  that installs, until an install run left something to start), `play`
+  once it starts `target` (a portable source always).
 - `target`: the program the tile starts in phase `play`, an `.exe` (case
   aside) relative to the root under `pfx/drive_c/` (not under its
-  `windows/`) or `files/`, each component following *Files*, at most 40
+  `windows/`) or, for a portable source only, `files/` (an installing app's
+  `target`, `workdir` and candidates are never `files` or below it), each
+  component following *Files*, at most 40
   deep, `""` while none is chosen; `workdir`: the folder it starts in, relative to the root
   (`""`: the target's folder); `args`: at most 16 words, each 1–256
   bytes, without `"`, `%` or control characters, passed to it as arguments
   (never through Steam's launch options).
 - `candidates`: the last scan's programs, best first (at most 50, and at
   most 64 KiB as JSON: a candidate past that is left out, see *Scan*); `used`: the bytes the root held at the last scan that counted them
-  all (the uploads' bytes before one).
+  all (before one, the uploads' bytes, or the bytes an unpack wrote);
+  `files_used`: a split app's files root's bytes (the uploads' at finish,
+  the unpack's after one), else 0. GET `/apps` shows their sum as `used`.
 - `scanned_at`, `installed_at`: the last scan, and the last scan after an
   install run (`""` before one); `created`: RFC 3339 UTC.
 - `leftovers`: removed apps whose root is still to be moved into the trash
   (at most 256, the oldest dropped, its files then staying; see *Removal*).
 
+An app the first apps release wrote (schema 1 too, without `files_disk`,
+`files_uuid`, `installers` and `files_used`) is read with their defaults:
+`files_disk` and `files_uuid` its `disk` and `uuid`, source `zip` as
+`archive`, an `installer` app's `installers` ranked from its files (*Files*)
+with its `installer` first, `files_used` 0; the next write saves the new
+shape.
+
 A missing file is no app. A file that cannot be read or parsed is left as it
 is: vosd lists no app, changes nothing, keeps `apps` out of `complete` (so
 prepare keeps the tiles), logs it, and the `/apps` routes answer 503.
 
-**Files.** `source` is `installer` (one or more files, among them the
-installer: `installer` names an `.exe` or `.msi`, case aside, and when the
-request leaves it out the only such file at the top), `exe` (one `.exe`),
-`zip` (one `.zip`) or `folder` (a folder's files, at least one `.exe`). At
+**Files.** `source` is `installer` (one or more files, folders such as a
+repack's or a disc's included, among them the installer), `installer-archive`
+(one archive with the installer inside), `exe` (one `.exe`), `archive` (one
+archive with a portable program inside) or `folder` (a folder's files, at
+least one `.exe`). `installer` and `installer-archive` *install* (phase
+`install` first); the others are *portable*. `archive` and
+`installer-archive` *unpack*. An archive is one file at the top (no `/` in
+its path) ending in `.zip`, `.7z`, `.rar` or `.iso` (case aside), not
+`setup` (case aside) for `installer-archive`, with no installer named in
+the request; a name of a multi-part set's later parts (`.part<N>.rar` with
+N ≥ 2, `.r<NN>`, `.<NNN>`, `.z<NN>`, case aside) is refused with "VaporOS
+takes an archive in one file. Unpack it on your computer and add the folder
+instead." At
 most 4096 files, each of a size from 0 bytes, 1 TiB in all. Their names are
 kept as they are (Inno and GOG setups find their `-1.bin` parts by their own
 names). A path is relative, slash-separated, at most 16 components deep and
@@ -2151,9 +2179,28 @@ not start with a dot (the page leaves such files out; vosd uses the dot for
 its own names) and does not end in a space or a dot (Windows cannot open
 those), and a file's name does not end in `.vos-part` (case aside). No
 two paths are the same case aside (Wine looks names up without case), and
-no file's path is a folder of another's. Each component of the installer's path also matches
+no file's path is a folder of another's. Each component of an installer's path also matches
 `^[A-Za-z0-9 ._()+\[\]~'-]{1,128}$`: it goes onto cmd's command line, where
 `%`, `&`, `^`, `,` and `;` mean something.
+
+`installers` lists the installers an installing app can start, best first,
+and `installer` is one of them (both empty for a portable app). For
+`installer` they are the `.exe` and `.msi` files (case aside) among `files`
+whose path passes the installer rule; `installer` is the request's, 400
+when the list does not hold it, else the first, and a request whose files
+hold none is 400 `no installer`. For `installer-archive` both are empty
+until the unpack, which lists the installers it wrote under `files/setup/`
+(at most 8 components, `setup` included; *Unpack*); `ready` then needs one.
+The rank (`RankInstallers`; the page's `rankInstallers` ranks the same way,
+both tested against `internal/userapps/testdata/rank-installers.json`):
+fewer folders deep first; then the name's class, case aside: starting with
+`setup`, then `install`, then any other, then `autorun` or `launcher`; then
+more parts (files in the same folder named `<stem>-<N>.bin`, case aside,
+`<stem>` the installer's name less `.exe`: GOG's game setup before its
+DLCs'); then larger; then the path's byte order. At most 50, unique case
+aside, and at most 16 KiB as JSON: the rest is dropped. An installing app's
+installer can be changed while it is `ready` (PUT `/apps/{id}`
+`installer`, one of `installers`).
 
 **Places.** `disk` is `/var`, the system drive, or `/var/mnt/<name>`, a game
 drive `config.json` adopts (`storage.libraries`, mounted there), whose
@@ -2179,9 +2226,22 @@ vosd makes the root through gamerfs (from vapor's home or the drive's mount
 point): the root `vapor`'s 0700, the folders above it and inside it
 `vapor`'s 0755, files `vapor`'s 0644.
 
+`files_disk` and `files_uuid` are the files place, taken as `disk` and
+`uuid` are, and the same as them unless an installing app keeps its
+installer on another drive than the one it installs to (a *split* app;
+`files_disk` differs from `disk` exactly when `files_uuid` differs from
+`uuid`, and a portable app, which runs from its files, never is). A split
+app has two roots: its root in the app place, and its files root,
+`<the files place's apps folder>/<id>`, holding `files/` only (and the
+marker of its own drive), so the installer's drive can go once the game is
+installed. The uploads, finish, the unpack, the installers' list and an
+abandoned upload's age judge the files place; the scan, phase `play`,
+`.vaporos/` and the start file the app place; phase `install`, the repair
+of an add and removal both.
+
 | In the root | What |
 | --- | --- |
-| `files/` | the uploads, at their paths; `<path>.vos-part` while one is received, and `.unpack-<random>/` while a zip is extracted |
+| `files/` | the uploads, at their paths (in the files root for a split app); `<path>.vos-part` while one is received, `.unpack-<random>/` while an archive is unpacked, and `setup/` an installer archive's contents |
 | `pfx/`, `version`, `tracked_files`, … | Proton's: the root is the launch's `STEAM_COMPAT_DATA_PATH`, so pressure-vessel shares all of it with the program |
 | `.vaporos/start` | zero bytes, written by vosd when the app is added: the target of the Steam shortcut, which the launch hook always replaces |
 | `.vaporos/run.bat`, `.vaporos/vaporos.reg` | the install run's batch and registry files (the launch hook writes them) |
@@ -2192,32 +2252,40 @@ A removed app's root is moved to `.trash-<id>-<unix nanoseconds>` beside it,
 in the place's `apps/` folder.
 
 **Adding** (POST `/apps`). vosd checks the body (name, source, files,
-installer, a `disk` that `places` lists), then refuses (409, `reason`):
+installer, a `disk` and a `files_disk` that `places` lists; `files_disk`
+defaults to `disk`, and differs from it only for a source that installs,
+else 400), then refuses (409, `reason`):
 `too-many` while 2 apps are `receiving`; `no-proton` while Steam's default
 compatibility tool is not installed (CachyOS Proton is not mounted: the app
-could get no tile); `drive` while the place is not `ok`. Then space: the
-files' bytes, plus what the other apps receiving on that drive still lack,
+could get no tile); `drive` with the `disk` value that failed while either
+place is not `ok`. Then space, on the files place: the files' bytes (twice
+the archive's for a source that unpacks: the archive, and at least as much
+unpacked), plus what the other apps receiving on that drive still lack,
 plus the reserve (2 GiB on the system drive, `store.ExtReserve`; 1 GiB on a
 game drive) must fit in its free space (`statfs` `f_bavail`), else 507
-`{"code":"no-space","need","free"}` (`need` without the reserve, `free`
-beyond it, as `places` counts it). An apps.json that would pass 1 MiB is
+`{"code":"no-space","need","free","disk"}` (`need` without the reserve, `free`
+beyond it, as `places` counts it, `disk` the files place). The app place of
+a split app has no space rule here: the launch hook checks it when the
+installer starts. An apps.json that would pass 1 MiB is
 409 `too-many` too. It then records the app (`receiving`;
-phase `install` for an installer, else `play`) before it makes the root,
-`files/` with the uploads' folders (and each file of 0 bytes, complete
-at once), `.vaporos/start` and the marker; a
+phase `install` for a source that installs, else `play`) before it makes the root
+(`.vaporos/start` and the marker) and, in the files root (the root unless
+split, with its own marker), `files/` with the uploads' folders (and each
+file of 0 bytes, complete at once); a
 failure there removes the app again (as *Removal*) and answers 500. From the
 record on, the app has its tile in `steam.json` (see *Steam*). An add that
 vosd's stop cut short is mended at vosd's next start: a `receiving` app
 whose root is not there, on a drive that is (*Places*), never got its 201
-and is removed (as *Removal*); one whose root lacks `.vaporos/start` or the
-marker gets them again.
+and is removed (as *Removal*), as is a split one whose files root is not
+there; one whose roots lack `.vaporos/start` or a marker gets them again.
+With either drive away nothing is known, and it waits.
 
 **Uploads** (PUT `/apps/{id}/files/{n}?offset=N`, `n` the file's index in
 `files`), in chunks of at most 16 MiB (`Content-Type:
 application/octet-stream`, else 415; a larger body 413). `offset` must be the
 bytes already received (the size of `<path>.vos-part`, or of `<path>` once
 complete), else 409 `{"received":N}`, so a page that lost its place resumes
-there; bytes past the file's size are 400. A chunk for an app whose place's
+there; bytes past the file's size are 400. A chunk for an app whose files place's
 judgement (*Places*) fails is 409 `{"reason":"drive-not-connected"}` or
 `files-missing`, so no byte lands in the empty mount point a game drive
 leaves, and one that comes while the app's folder is still being made, or
@@ -2239,42 +2307,116 @@ chunk for that file or by finish. The answer is `{"received":N}`. Each chunk is 
 activity (an `Authed` request), and idle shutdown counts `receiving an app`
 as busy for 3 minutes after the last one. An app that receives nothing for 7
 days (the newest modification time of its uploads, `.vos-part` or
-complete, else `created`) is removed (*Removal*); an app whose drive is not
+complete, else `created`) is removed (*Removal*); an app whose files drive is not
 connected, or whose files' times cannot be read, is kept until they can.
 POST `/apps/{id}/finish`, once every file is complete at its path (else 409
-`{"reason":"incomplete"}`, or the place's `drive-not-connected` or
-`files-missing`), sets `used` to the uploads' bytes and makes an installer
-`ready` in phase `install`, scans an `.exe` or a folder (`ready`, *Scan*)
-and unpacks a zip (`unpacking`, then *Unpack*, then *Scan*).
+`{"reason":"incomplete"}`, or the files place's `drive-not-connected` or
+`files-missing`), sets `used` (a split app's `files_used`) to the uploads'
+bytes and makes an `installer` app `ready` in phase `install`, scans an
+`.exe` or a folder (`ready`, *Scan*) and unpacks an archive (`unpacking`,
+then *Unpack*, then *Scan* for `archive`).
 
-**Unpack** (`vos apps unpack`, as `vapor`, within 2 hours): Go's
-`archive/zip`, stored and deflated entries only, into
-`files/.unpack-<random>/`, which is then renamed to `files/<the zip's name
-less .zip>` (trailing spaces and dots dropped; `unpacked` when that leaves
-no name the rule of *Files* takes; a folder of that name, left by a run cut
-short, is replaced), and once everything is on the disk the zip is
-deleted. A `\` in an entry's name separates folders, as older Windows tools
-write it, and a name that is not valid UTF-8 is read as code page 437, as
-the zip format says. Entries under `__MACOSX/` and those
-with a component that starts with a dot are skipped. It refuses
-(`bad-archive`) an encrypted entry, an absolute name or one with `..`, a
-component that breaks the rule of *Files* (up to 32 components deep), two
-names that are the same case aside, a symlink, a device or any entry that
-is neither a file nor a folder, a file whose path is a folder of another
-entry, a compression method other than stored or deflated, more than
-100 000 entries, and more bytes
-written than the central directory declares or than 4 × the zip's size +
-64 GiB; more bytes than the drive's free space less the reserve is
-`no-space`. Files are written 0644 and folders 0755 (no execute bits), with
-the zip's modification times. Every entry is checked before anything is
-written. A failed unpack removes `.unpack-*` (as does the next unpack) and keeps
-the zip; the app is `failed` with that code (`unpack-failed` for any other
-failure, the time limit included). An unpack that vosd's stop cut short,
-or whose drive was not connected (before or during it: the command's
-`drive-not-connected` or `files-missing`), stays `unpacking` and runs again
-at vosd's next start or once the drive is back (when the connected drives
-change). A zip already gone from a drive that is there (after the place's
-judgement) was unpacked, and the scan follows.
+**Unpack** (`vos apps unpack --files-root R --archive=REL`, as `vapor`,
+within 30 minutes plus a minute per started GB of the archive, at most 12
+hours). It first sets its `oom_score_adj` to 1000, nice 10 and best-effort
+I/O priority 7, which its children inherit, so a game loading from the same
+disk goes first. It opens the archive without following a symlink (a
+regular file only) and checks its first bytes against its extension
+(`.zip`: `PK\3\4` or `PK\5\6`; `.7z`: `7z\xBC\xAF\x27\x1C`; `.rar`: RAR 4's
+or 5's signature; `.iso`: an ISO 9660 volume descriptor, `CD001`, in
+sectors 16–31): a mismatch is `bad-archive`, as is any file whose first 32
+KiB hold `#mtree` (libarchive reads such a file as a list of other files to
+pack), and an `.iso` whose first bytes are a text line (printable ASCII,
+tabs and carriage returns up to the first newline, an empty line too) or
+the signature of a stream one of libarchive's filters reads (gzip,
+compress, bzip2, xz, lzma, zstd, lz4, lzip, lzop, lrzip, grzip, rpm,
+uuencode's `begin ` and base64's `begin-base64 `): an image's system area
+is free-form, and libarchive reads either as such a list before it looks
+for ISO 9660. One part of a multi-part set is `multi-part`: a zip whose end of
+central directory (or zip64 locator) names another disk, a 7z whose next
+header lies past the file's end, a RAR whose main header has the volume
+flag. An `.iso` without an ISO 9660 descriptor but with UDF's (`BEA01`, then
+`NSR02` or `NSR03`) is `udf-disc`.
+
+Everything is written into `files/.unpack-<random>/`, then fsynced and
+renamed, once everything is on the disk, to `files/<the archive's name less
+its extension and a trailing .part<N>>` for `archive` (trailing spaces and
+dots dropped; `unpacked` when that leaves no name the rule of *Files*
+takes) and to `files/setup` for `installer-archive` (its one top folder
+instead, when everything is in one, as a repack zipped with its folder
+is); a destination of that name, left by a run cut short, is replaced.
+The archive is then deleted.
+
+A `.zip` whose entries are all stored or deflated is read with Go's
+`archive/zip`, every entry checked before anything is written. Any other
+zip, a `.7z`, a `.rar` and an `.iso` go through bsdtar (libarchive):
+`unpack` starts `/proc/self/exe apps bsdtar` (`apps bsdtar --zip` for a
+zip) with the archive open as fd 3, stdin `/dev/null`, the environment
+`LC_ALL=C.UTF-8` only, in `/`, in a session of its own, killed with the
+thread that started it. That re-exec limits its address space to 4 GiB, its
+descriptors to 64 and core files to none, sets no_new_privs, confines itself
+with Landlock (the best ABI the kernel has, up to 6: of the filesystem,
+reading and running `/usr` and reading `/etc/ld.so.cache` and the
+archive's file only; no TCP from ABI 4, no abstract Unix socket and no
+signal outside it from ABI 6) and a seccomp filter that refuses `socket`,
+`socketpair`, `connect`, `bind` and `ptrace` (EPERM; a call of another
+architecture kills it), and execs `/usr/bin/bsdtar -c -f - --format pax
+@/dev/fd/3`, a fixed command line no byte of the person's reaches, with the
+environment `LC_ALL=C.UTF-8`, and for a zip also
+`TAR_READER_OPTIONS=zip:hdrcharset=CP437` (a name without the UTF-8 flag is
+code page 437; flagged names stay UTF-8). Without Landlock the re-exec
+runs no bsdtar (exit 125, as when any part of its sandbox cannot be set
+up): `unpack` writes one line saying so to stderr, which vosd logs, and
+fails with `unpack-failed`, so only a zip Go reads unpacks there. It reads bsdtar's stream with Go's `archive/tar`, checking
+each entry as it arrives: names as for zip, `./` dropped from their start
+and an image's root (`.`) skipped; a file or a folder only, a hard link
+written as a copy of a file this unpack already wrote, anything else
+`bad-archive`; folders made as they are needed (7z sends them after their
+files); modes, owners and extended attributes never applied. bsdtar's
+stderr is kept (at most 16 KiB) and logged. Success is the stream's end,
+bsdtar's exit 0 and an empty stderr; anything else is `bad-archive` (a
+damaged, encrypted or unsupported archive), except the re-exec's exit 125
+and a stream the time limit cut short (`unpack-failed`). A refusal kills bsdtar and
+waits for it before `.unpack-*` goes. An `.iso` whose descriptors named UDF
+and of which less than half the image's bytes were written is `udf-disc`
+(its ISO 9660 tree is a stub; a bridge disc passes).
+
+On both paths a `\` in an entry's name separates folders, as older Windows
+tools write it, and a zip name that is not valid UTF-8 is read as code page
+437, as the zip format says. Entries under `__MACOSX/` and those with a
+component that starts with a dot are skipped (and still counted). It
+refuses (`bad-archive`) an encrypted entry, an absolute name or one with
+`..`, a component that breaks the rule of *Files* (up to 32 components
+deep), two names that are the same case aside, a symlink, a device or any
+entry that is neither a file nor a folder, a file whose path is a folder of
+another entry, more than 100 000 entries, more than 200 000 folders, more
+than 64 MiB of names, and more bytes written (for a zip, than the central
+directory declares) or read than 4 × the archive's size + 64 GiB; more
+bytes than the drive's free space less the reserve is `no-space`. Files are
+written 0644 and folders 0755 (no execute bits), with the archive's
+modification times, none later than now. Its progress lines are the bytes
+written of the bytes declared for a zip, and bsdtar's read position in the
+archive (`/proc/<pid>/fdinfo`) for the others, or `{"bytes":<written>,"total":0}`
+when that cannot be read. It prints the bytes written and, for
+`installer-archive`, the installers among the files it wrote under
+`files/setup/` (ranked as in *Files*).
+
+A failed unpack removes `.unpack-*` (as does the next unpack) and keeps
+the archive; the app is `failed` with that code (`unpack-failed` for any
+other failure, the time limit included). An unpack that vosd's stop cut
+short, or whose drive was not connected (before or during it: the
+command's `drive-not-connected` or `files-missing`), stays `unpacking` and
+runs again at vosd's next start or once the drive is back (when the
+connected drives change). An archive already gone from a drive that is
+there (after the files place's judgement) was unpacked: `archive` is
+scanned, and for `installer-archive` `vos apps installers` (within 60 s)
+lists `files/setup/` again (regular files, no symlink followed, at most 8
+components and 100 000 entries). vosd keeps from either list only the
+installers the rules of *Files* take, ranked and capped: an
+`installer-archive` app is then `ready` in phase `install` with the first
+as `installer`, or `failed` with `no-installer` when none is left; `used`
+(a split app's `files_used`) becomes the bytes written, and an `archive`
+app is `ready` and scanned (*Scan*).
 
 **Scan** (`vos apps scan`, as `vapor`, within 60 s, at most 20 000 entries
 looked at, 12 folders deep below each source, never following a symlink;
@@ -2286,9 +2428,16 @@ The sources, in rank order (`from`):
    and `pfx/drive_c/users/steamuser/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/`;
 2. `desktop`: those in `pfx/drive_c/users/steamuser/Desktop/` and `pfx/drive_c/users/Public/Desktop/`;
 3. `files`: the `.exe` files under `files/`, for a portable source only (an
-   installer's files are its setup);
+   installing app's files are its setup, never what its tile starts);
 4. `program-files`: the `.exe` files under `pfx/drive_c/Program Files/` and
-   `pfx/drive_c/Program Files (x86)/`.
+   `pfx/drive_c/Program Files (x86)/`;
+5. `drive-c`: the `.exe` files under the other folders of `pfx/drive_c/`
+   (not `windows/`, `users/`, `ProgramData/`, `Program Files/` or `Program
+   Files (x86)/`, case aside), where setups such as FitGirl's (`C:\Games\`)
+   and GOG's (`C:\GOG Games\`) install. It has bounds of its own (10 000
+   entries, 8 folders deep from `pfx/drive_c/`, on the root's filesystem
+   only), and running out ends this source only. Within it the shallowest
+   program of each top folder ranks before the deeper ones.
 
 A `.lnk` (at most 64 KiB, read by a pure-Go MS-SHLLINK reader) gives its
 target from LinkInfo's `LocalBasePath` (with `CommonPathSuffix`), else its
@@ -2304,8 +2453,13 @@ regular `.exe` inside the root, on another drive letter, or whose arguments
 (split as Windows splits a command line) break the rule of `args`, gives
 nothing, as does a working folder that is no folder in the root (the
 program's folder then). Left out everywhere: names (case aside, of the program and of the `.lnk`) `unins*`, `uninstall*`,
-`vcredist*`, `vc_redist*`, `dxsetup*`, `dotnet*`, `ue4prereqsetup*` and
-`*crashhandler*`, anything under `pfx/drive_c/windows/`, the folders
+`vcredist*`, `vc_redist*`, `dxsetup*`, `dxwebsetup*`, `directx*`, `dotnet*`,
+`ue4prereqsetup*`, `ueprereqsetup*`, `oalinst*`, `physx*`,
+`windowsdesktop-runtime*`, `ndp4*`, `easyanticheat*`, `beservice*`,
+`crashreportclient*`, `crashpad_handler*` and `*crashhandler*`, anything
+under `pfx/drive_c/windows/`, in the `.exe` sources the folders (case
+aside) `_redist`, `_commonredist`, `redist`, `redistributables`, `directx`,
+`__installer`, `easyanticheat` and `battleye` at any depth, the folders
 `Internet Explorer/`, `Windows Media Player/`, `Windows NT/` and `Steam/`
 (case aside) right below `pfx/drive_c/Program Files/` and `pfx/drive_c/Program
 Files (x86)/`, where Wine puts its stub programs and Proton its `steam.exe`,
@@ -2321,8 +2475,8 @@ also counts `used` (the blocks of every file and folder under the root, a
 file with several links once, never leaving its filesystem), left out when
 the time ran out first; when the time runs out sooner, it prints what it
 found by then. `--check REL` judges
-one program a person typed: a regular `.exe` under `pfx/drive_c/` or
-`files/` (not under `pfx/drive_c/windows/`), its path following *Files*,
+one program a person typed: a regular `.exe` under `pfx/drive_c/` or, for
+a portable app, `files/` (not under `pfx/drive_c/windows/`), its path following *Files*,
 reached without a symlink (found case aside as above), as
 `{"candidate":{…,"from":"typed"}}` with its folder as `workdir`, else
 `not-a-program`. vosd keeps the candidates and `scanned_at` (and `used`
@@ -2370,7 +2524,8 @@ and the key):
 1. a key `retired` holds, or none, is `app-removed`; a `receiving` app is
    `not-ready`, an `unpacking` one `unpacking`, a `failed` one `app-failed`;
    then the place's judgement (*Places*): `drive-not-connected` or
-   `files-missing`. The root comes from apps.json, never from the command.
+   `files-missing` (of the app place). The roots come from apps.json, never
+   from the command.
 2. The command must hold an argument whose base name is `proton`, followed
    by `waitforexitandrun` and at least one more argument, else `no-proton`
    (the tile runs without Steam's compatibility tool). The argument it
@@ -2382,8 +2537,13 @@ and the key):
 4. Phase `install`: while `.vaporos/installing` is newer than
    `scanned_at` (the last install run has not been scanned yet, the
    end-of-install watch's own condition) it refuses `setting-up`, so a
-   start right after an installer ends never runs it again. An installer
-   that is not a regular file reached without a symlink is `files-missing`. It writes `.vaporos/vaporos.reg` (Star Citizen's,
+   start right after an installer ends never runs it again. For a split
+   app the files place is judged too: `installer-not-connected` or
+   `installer-missing`. Less free space in the app place than its reserve
+   plus the uploads' bytes is `no-space`. A files root that breaks the
+   root's pattern, or an installer path that breaks the installer rule, is
+   `hook-failed`; an installer that is not a regular file reached without
+   a symlink under `<files root>/files/` is `installer-missing`. It writes `.vaporos/vaporos.reg` (Star Citizen's,
    REGEDIT4, `NoTrayItemsDisplay`=1, so a program that closes to the tray
    quits) and `.vaporos/run.bat`, CRLF, each replaced only when it differs,
    and touches `.vaporos/installing` (made when missing; any of this failing
@@ -2397,9 +2557,13 @@ and the key):
    ```
    The argument becomes `C:\windows\system32\cmd.exe`, `/c`,
    `Z:<root, / as \>\.vaporos\run.bat`, then for an `.msi` (case aside)
-   `C:\windows\system32\msiexec.exe`, `/i`, `Z:<root>\files\<installer, / as \>`,
-   and otherwise `Z:<root>\files\<installer, / as \>`. `Launch.Dir` is the
-   installer's folder.
+   `C:\windows\system32\msiexec.exe`, `/i`, `Z:<files root>\files\<installer, / as \>`,
+   and otherwise `Z:<files root>\files\<installer, / as \>` (the files
+   root is the root unless split). `Launch.Dir` is the installer's folder.
+   For a split app it adds `<files root>/files` to `STEAM_COMPAT_MOUNTS`
+   (`:`-separated, empty elements dropped, never twice), so
+   pressure-vessel's container shares that drive (its defaults name
+   `/mnt`, not `/var/mnt`); phase `play` never sets it.
 5. Phase `play`: without a `target` it refuses `choose-program`, and with a
    target that is not a regular file reached without a symlink
    `program-missing`. The argument becomes `<root>/<target>` (a Unix path,
@@ -2421,6 +2585,9 @@ cannot read, reads "the app" and "its drive"). The dispatcher's own
 | `app-failed` | "<name> couldn't be set up. Check it in Apps in VaporOS." |
 | `drive-not-connected` | "<drive> isn't connected. Connect it and start <name> again." |
 | `files-missing` | "<name>'s files are missing from <drive>. Remove <name> in VaporOS and add it again." |
+| `installer-not-connected` | "<drive>, which holds <name>'s installer, isn't connected. Connect it and start <name> again." (`<drive>` the files place) |
+| `installer-missing` | "<name>'s installer is missing from <drive>. Remove <name> in VaporOS and add it again." (`<drive>` the files place) |
+| `no-space` | "<drive> is almost full. Free some space, then start <name> again." |
 | `no-proton` | "<name> needs CachyOS Proton. Check Extensions in VaporOS, and <name>'s compatibility setting in Steam." |
 | `choose-program` | "Choose what <name> starts in VaporOS, then start it again." |
 | `program-missing` | "The program <name> starts is gone. Choose another one in VaporOS." |
@@ -2449,15 +2616,18 @@ files).
 **Removal** (DELETE `/apps/{id}`; also an upload abandoned for 7 days):
 refused (409) while its tile runs (`running`) or a job or another change of
 it runs (`busy`). In one write of apps.json the app leaves `apps`, its key
-joins `retired` and `leftovers` gains `{"disk","uuid","id"}`; `steam.json`
-follows (a person's Steam restart). Then, on the system drive or on a game
-drive that is connected with that `uuid`, the root is renamed into the
-trash (gamerfs), the leftover entry goes, and `vos apps purge` deletes the
+joins `retired` and `leftovers` gains `{"disk","uuid","id"}`, and for a
+split app `{"disk":<files_disk>,"uuid":<files_uuid>,"id"}` too (one entry
+per drive and id); `steam.json` follows (a person's Steam restart). Then,
+for each, on the system drive or on a game drive that is connected with
+that `uuid` and whose root holds that drive's marker, the root is renamed
+into its place's trash (gamerfs), the leftover entry goes, and `vos apps purge` deletes the
 trash in the background as `vapor`, counting as busy `setting up an app`.
 Saves inside the prefix go with it: the remove dialog says so and shows
 `used`. A leftover whose drive is not connected stays until vosd sees that
 drive with that UUID (at start and when storage changes), and one whose
-root is gone just goes. At start and when storage changes, vosd also purges
+root is gone just goes; one whose root on a game drive lacks the marker or
+holds another drive's is dropped and its folder left as it is (logged). At start and when storage changes, vosd also purges
 every `.trash-<id>-<n>` in the `apps/` folder of the system drive and of
 each game drive `places` lists as `ok` (a purge cut short), and moves into the trash
 every folder named like an id in the system drive's `apps/` folder that
@@ -2580,11 +2750,11 @@ until the next update, and that their files stay.
 | POST `/extensions/{id}/retry` | Authed | → the GET `/extensions` document ("Try again": forgets the failed set, sets the extension up again). 404 for an unknown id |
 | POST `/extensions/skip-once` | Authed | → `{}`: the next boot mounts no extension (a change waiting for a restart then applies at the restart after it, see `restart`) |
 | DELETE `/extensions/skip-once` | Authed | → `{}`: the next boot mounts the extensions again (takes POST's flag back) |
-| GET `/apps` | Authed | installed system only (404 on the installer, as every `/apps` route). `{"apps":[{"id","key","name","kind":"windows","source":"installer\|exe\|zip\|folder","disk","drive":{"label","connected":bool},"state":"receiving\|unpacking\|ready\|failed","phase":"install\|play","error","files":[{"path","size","received"}],"bytes","received","installer","target","workdir","args":["…"],"candidates":[{"target","workdir","args","label","from":"start-menu\|desktop\|files\|program-files\|typed"}],"used","steam":{"status":"pending\|added\|deleted\|off","gameid"?},"running":bool,"job":null\|{"kind":"unpack\|scan","bytes"?,"total"?}}],"proton":bool,"streaming":bool,"limits":{"chunk":16777216,"files":4096,"receiving":2},"places":[{"disk","label","free","ok":bool,"reason"?:"drive-not-connected\|wrong-filesystem\|unknown-drive"}],"local":bool}` (every list a list, never null; apps in `created` order; `drive.label` and a place's `label` are `""` for the system drive; `connected`: the place's judgement (see Apps, *Places*); `bytes` and `received`: of all its files; `steam`: see Apps, *Steam*, `gameid` as a decimal string; `running`: its tile runs (`gameproc.RunningApps`), looked at when the document is made; `job`: an unpack (with its progress) or a scan running; `proton`: Steam's default compatibility tool is installed (vosd's `steam.json` names one); `streaming`: a session runs; `places`: the system drive, then each adopted game drive, `free` the bytes beyond the reserve, rounded down to 256 MiB so the document does not follow every write; `local`: this request comes from the local network (`api.LocalSource`), where apps may be added, GET's alone: `apps.state` leaves it out). 503 while apps.json cannot be read |
-| POST `/apps` | Authed | `{"name","source","disk","files":[{"path","size"}],"installer"?}` → 201 the app, as GET lists it (see Apps, *Adding*). 400 for a name, source, path, size, installer or disk that breaks the rules; 403 from a source that is not loopback, private, link-local or ULA (also while `web.allow_public` is on; `api.LocalSource`); 409 `{"reason":"too-many\|no-proton\|drive"}`; 507 `{"code":"no-space","need","free"}` |
+| GET `/apps` | Authed | installed system only (404 on the installer, as every `/apps` route). `{"apps":[{"id","key","name","kind":"windows","source":"installer\|installer-archive\|exe\|archive\|folder","disk","drive":{"label","connected":bool},"files_disk","files_drive":{"label","connected":bool},"state":"receiving\|unpacking\|ready\|failed","phase":"install\|play","error","files":[{"path","size","received"}],"bytes","received","installer","installers":["…"],"target","workdir","args":["…"],"candidates":[{"target","workdir","args","label","from":"start-menu\|desktop\|files\|program-files\|drive-c\|typed"}],"used","steam":{"status":"pending\|added\|deleted\|off","gameid"?},"running":bool,"job":null\|{"kind":"unpack\|scan","bytes"?,"total"?}}],"proton":bool,"streaming":bool,"limits":{"chunk":16777216,"files":4096,"receiving":2},"places":[{"disk","label","free","ok":bool,"reason"?:"drive-not-connected\|wrong-filesystem\|unknown-drive"}],"local":bool}` (every list a list, never null; apps in `created` order; `drive.label` and a place's `label` are `""` for the system drive; `connected`: the place's judgement (see Apps, *Places*); `files_disk` and `files_drive`: the files place, the same as `disk` and `drive` unless split; `bytes` and `received`: of all its files; `used`: the record's `used` plus `files_used`; `steam`: see Apps, *Steam*, `gameid` as a decimal string; `running`: its tile runs (`gameproc.RunningApps`), looked at when the document is made; `job`: an unpack (with its progress) or a scan running; `proton`: Steam's default compatibility tool is installed (vosd's `steam.json` names one); `streaming`: a session runs; `places`: the system drive, then each adopted game drive, `free` the bytes beyond the reserve, rounded down to 256 MiB so the document does not follow every write; `local`: this request comes from the local network (`api.LocalSource`), where apps may be added, GET's alone: `apps.state` leaves it out). 503 while apps.json cannot be read |
+| POST `/apps` | Authed | `{"name","source","disk","files_disk"?,"files":[{"path","size"}],"installer"?}` → 201 the app, as GET lists it (see Apps, *Adding*). 400 for a name, source, path, size, installer or disk that breaks the rules (a multi-part archive, no installer among the files, a `files_disk` other than `disk` for a portable source); 403 from a source that is not loopback, private, link-local or ULA (also while `web.allow_public` is on; `api.LocalSource`); 409 `{"reason":"too-many\|no-proton"}` or `{"reason":"drive","disk"}`; 507 `{"code":"no-space","need","free","disk"}` |
 | PUT `/apps/{id}/files/{n}` | Authed | query `offset=N`; `application/octet-stream`, at most 16 MiB → `{"received"}` (see Apps, *Uploads*). 400 for bytes past the file's size; 403 as POST `/apps`; 404 for an unknown app or `n`; 409 `{"received"}` when `offset` is not what was received, `{"reason":"drive-not-connected\|files-missing\|busy"}` (see Apps, *Uploads*); 410 for an app that was removed (`retired` holds `apps/<id>`); 408 when its body took more than 2 minutes; 413, 415; 507 `{"code":"no-space"}` |
-| POST `/apps/{id}/finish` | Authed | → the app: unpacks a zip, scans a portable app, makes an installer ready (see Apps, *Uploads*); an app no longer `receiving` is answered as it is. 404; 409 `{"reason":"incomplete\|busy\|drive-not-connected\|files-missing"}` |
-| PUT `/apps/{id}` | Authed | `{"name"?,"target"?,"workdir"?,"args"?,"phase"?}` → the app. `target`: a candidate's of the last scan, or one `vos apps scan --check` passes (a `target` without `workdir` takes the candidate's, or its folder); `phase` `install` only with an installer. Only a new `name` changes `steam.json`. 400 for a value that breaks the rules of Apps, *Record*, or a target that is no program; 404; 409 `{"reason":"busy\|not-ready"}` (`target`, `workdir` or `args` for an app that is not `ready`) |
+| POST `/apps/{id}/finish` | Authed | → the app: unpacks an archive, scans a portable app, makes an installer ready (see Apps, *Uploads*); an app no longer `receiving` is answered as it is. 404; 409 `{"reason":"incomplete\|busy\|drive-not-connected\|files-missing"}` |
+| PUT `/apps/{id}` | Authed | `{"name"?,"target"?,"workdir"?,"args"?,"phase"?,"installer"?}` → the app. `target`: a candidate's of the last scan, or one `vos apps scan --check` passes (a `target` without `workdir` takes the candidate's, or its folder); `phase` `install` only for a source that installs; `installer`: one of `installers`, for a source that installs (400 otherwise), changing nothing else, alone or with `phase`. Only a new `name` changes `steam.json`. 400 for a value that breaks the rules of Apps, *Record*, or a target that is no program; 404; 409 `{"reason":"busy\|not-ready"}` (`target`, `workdir`, `args`, `phase` or `installer` for an app that is not `ready`, so a failed app keeps its `error`) |
 | POST `/apps/{id}/scan` | Authed | → the app, once the scan ran (see Apps, *Scan*). 404; 409 `{"reason":"not-ready\|running\|busy"}` (not `ready`; its tile runs; a job or change runs) |
 | POST `/apps/{id}/start` | Authed | → `{"started":true}`: while a session runs and `steam.status` is `added`, runs `vos session launch steam://rungameid/<gameid>` as `vapor` in the background (which waits for Steam, see Binary), answering at once. 404; 409 `{"reason":"not-streaming\|not-in-steam-yet\|game-running"}` (no session; `steam.status` other than `added`; a Steam game runs) |
 | POST `/apps/{id}/readd` | Authed | → the app, with a new key ("Add to Steam again", see Apps, *Record*); a person's Steam restart follows. 404; 409 `{"reason":"not-deleted\|busy"}` unless `steam.status` is `deleted` |

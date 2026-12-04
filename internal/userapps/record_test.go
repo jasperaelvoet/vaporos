@@ -3,6 +3,7 @@ package userapps
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,16 +20,17 @@ const contractRecord = `{"schema":1,
  "leftovers":[{"disk":"/var/mnt/SATA1TB","uuid":"` + testUUID + `","id":"ab2cd3ef4gh"}],
  "apps":[{"id":"aq3x7kd2mwp","key":"aq3x7kd2mwp-1","name":"Heroes of Might and Magic 3","kind":"windows",
           "source":"installer","disk":"/var/mnt/SATA1TB","uuid":"` + testUUID + `",
+          "files_disk":"/var/mnt/SATA1TB","files_uuid":"` + testUUID + `",
           "files":[{"path":"setup_heroes_3_(12345).exe","size":1234567},{"path":"setup_heroes_3_(12345)-1.bin","size":987654321}],
-          "installer":"setup_heroes_3_(12345).exe","state":"ready","error":"","phase":"play",
+          "installer":"setup_heroes_3_(12345).exe","installers":["setup_heroes_3_(12345).exe"],"state":"ready","error":"","phase":"play",
           "target":"pfx/drive_c/GOG Games/HoMM 3 Complete/HEROES3.exe","workdir":"pfx/drive_c/GOG Games/HoMM 3 Complete","args":[],
           "candidates":[{"target":"pfx/drive_c/GOG Games/HoMM 3 Complete/HEROES3.exe","workdir":"pfx/drive_c/GOG Games/HoMM 3 Complete","args":[],"label":"Heroes of Might and Magic 3","from":"start-menu"}],
-          "used":1987654321,"created":"2026-12-03T10:00:00Z","scanned_at":"2026-12-03T10:40:00Z","installed_at":"2026-12-03T10:40:00Z"}]}`
+          "used":1987654321,"files_used":0,"created":"2026-12-03T10:00:00Z","scanned_at":"2026-12-03T10:40:00Z","installed_at":"2026-12-03T10:40:00Z"}]}`
 
 func portable() *App {
 	return &App{
-		ID: "az7tq2rkxva", Key: "az7tq2rkxva", Name: "Portable", Kind: KindWindows, Source: SourceZip,
-		Disk: "/var", Files: []File{{"game.zip", 100}}, State: StateReceiving, Phase: PhasePlay,
+		ID: "az7tq2rkxva", Key: "az7tq2rkxva", Name: "Portable", Kind: KindWindows, Source: SourceArchive,
+		Disk: "/var", FilesDisk: "/var", Files: []File{{"game.zip", 100}}, State: StateReceiving, Phase: PhasePlay,
 		Created: "2026-12-03T11:00:00Z",
 	}
 }
@@ -102,23 +104,32 @@ func TestDecodeRefuses(t *testing.T) {
 		"bad name":         repl(`"name":"Heroes of Might and Magic 3"`, `"name":" padded"`),
 		"source":           repl(`"source":"installer"`, `"source":"url"`),
 		"disk spelling": repl(`"disk":"/var/mnt/SATA1TB","uuid":"`+testUUID+`",
-          "files"`, `"disk":"/mnt/SATA1TB","uuid":"`+testUUID+`",
-          "files"`),
+          "files_disk"`, `"disk":"/mnt/SATA1TB","uuid":"`+testUUID+`",
+          "files_disk"`),
 		"disk unknown": repl(`"disk":"/var/mnt/SATA1TB","uuid":"`+testUUID+`",
-          "files"`, `"disk":"/home","uuid":"`+testUUID+`",
-          "files"`),
+          "files_disk"`, `"disk":"/home","uuid":"`+testUUID+`",
+          "files_disk"`),
 		"disk unsafe": repl(`"disk":"/var/mnt/SATA1TB","uuid":"`+testUUID+`",
-          "files"`, `"disk":"/var/mnt/SATA 1TB","uuid":"`+testUUID+`",
-          "files"`),
+          "files_disk"`, `"disk":"/var/mnt/SATA 1TB","uuid":"`+testUUID+`",
+          "files_disk"`),
 		"uuid missing": repl(`"uuid":"`+testUUID+`",
-          "files"`, `"uuid":"",
-          "files"`),
-		"state":          repl(`"state":"ready"`, `"state":"armed"`),
-		"unpacking exe":  repl(`"state":"ready"`, `"state":"unpacking"`),
-		"error":          repl(`"error":""`, `"error":"oops"`),
-		"phase":          repl(`"phase":"play"`, `"phase":"installing"`),
-		"target windows": repl(`"target":"pfx/drive_c/GOG Games/HoMM 3 Complete/HEROES3.exe","workdir"`, `"target":"pfx/drive_c/windows/x.exe","workdir"`),
-		"workdir abs":    repl(`"workdir":"pfx/drive_c/GOG Games/HoMM 3 Complete","args"`, `"workdir":"/tmp","args"`),
+          "files_disk"`, `"uuid":"",
+          "files_disk"`),
+		"files_disk missing":  repl(`"files_disk":"/var/mnt/SATA1TB",`, `"files_disk":"",`),
+		"files_disk spelling": repl(`"files_disk":"/var/mnt/SATA1TB",`, `"files_disk":"/mnt/SATA1TB",`),
+		"files_uuid other":    repl(`"files_uuid":"`+testUUID+`"`, `"files_uuid":"b1b2c3d4-e5f6-4789-8abc-def012345678"`),
+		"files_used unsplit":  repl(`"files_used":0`, `"files_used":5`),
+		"installers empty":    repl(`"installers":["setup_heroes_3_(12345).exe"]`, `"installers":[]`),
+		"installer unlisted":  repl(`"installers":["setup_heroes_3_(12345).exe"]`, `"installers":["setup_heroes_3_(12345)-2.exe"]`),
+		"no-installer error":  repl(`"error":""`, `"error":"no-installer"`),
+		"udf-disc error":      repl(`"error":""`, `"error":"udf-disc"`),
+		"source zip":          repl(`"source":"installer"`, `"source":"zip"`),
+		"state":               repl(`"state":"ready"`, `"state":"armed"`),
+		"unpacking exe":       repl(`"state":"ready"`, `"state":"unpacking"`),
+		"error":               repl(`"error":""`, `"error":"oops"`),
+		"phase":               repl(`"phase":"play"`, `"phase":"installing"`),
+		"target windows":      repl(`"target":"pfx/drive_c/GOG Games/HoMM 3 Complete/HEROES3.exe","workdir"`, `"target":"pfx/drive_c/windows/x.exe","workdir"`),
+		"workdir abs":         repl(`"workdir":"pfx/drive_c/GOG Games/HoMM 3 Complete","args"`, `"workdir":"/tmp","args"`),
 		"args quote": repl(`"args":[],
           "candidates"`, `"args":["a\"b"],
           "candidates"`),
@@ -197,10 +208,19 @@ func TestRetireAndRemove(t *testing.T) {
 	if len(r.Retired) != MaxRetired || r.Retired[len(r.Retired)-1] != ShortcutRef(itoaKey(1999)) {
 		t.Errorf("retired holds %d, last %q", len(r.Retired), r.Retired[len(r.Retired)-1])
 	}
-	for range MaxLeftovers + 5 {
-		r.AddLeftover(Leftover{Disk: "/var", ID: "aaaaaaaaaaa"})
+	r.AddLeftover(Leftover{Disk: "/var", ID: "aaaaaaaaaaa"})
+	r.AddLeftover(Leftover{Disk: "/var", ID: "aaaaaaaaaaa"})
+	if len(r.Leftovers) != 1 {
+		t.Errorf("a leftover twice: %d", len(r.Leftovers))
 	}
-	if len(r.Leftovers) != MaxLeftovers {
+	leftID := func(i int) string {
+		const alphabet = "abcdefghijklmnopqrstuvwxyz234567"
+		return "a" + strings.Repeat("b", 8) + string(alphabet[i/32%32]) + string(alphabet[i%32])
+	}
+	for i := range MaxLeftovers + 5 {
+		r.AddLeftover(Leftover{Disk: "/var", ID: leftID(i)})
+	}
+	if len(r.Leftovers) != MaxLeftovers || r.Leftovers[len(r.Leftovers)-1].ID != leftID(MaxLeftovers+4) {
 		t.Errorf("leftovers %d", len(r.Leftovers))
 	}
 }
@@ -334,4 +354,242 @@ func FuzzDecode(f *testing.F) {
 			}
 		}
 	})
+}
+
+// sourceApp is a valid app of each source on the system drive, in state.
+func sourceApp(source, state string) *App {
+	a := &App{ID: "az7tq2rkxva", Key: "az7tq2rkxva", Name: "App", Kind: KindWindows, Source: source,
+		Disk: "/var", FilesDisk: "/var", State: state, Phase: PhasePlay, Created: "2026-12-03T11:00:00Z"}
+	switch source {
+	case SourceInstaller:
+		a.Files = []File{{"setup.exe", 1}, {"setup-1.bin", 1}}
+		a.Installer, a.Installers = "setup.exe", []string{"setup.exe"}
+	case SourceExe:
+		a.Files = []File{{"g.exe", 1}}
+	case SourceArchive, SourceInstallerArchive:
+		a.Files = []File{{"g.7z", 1}}
+		if source == SourceInstallerArchive && state == StateReady {
+			a.Installer, a.Installers = "setup/setup.exe", []string{"setup/setup.exe", "setup/MD5/QuickSFV.EXE"}
+		}
+	case SourceFolder:
+		a.Files = []File{{"G/g.exe", 1}}
+	}
+	return a
+}
+
+// Every source × state × phase × error: what the record takes.
+func TestAppRulesMatrix(t *testing.T) {
+	sources := []string{SourceInstaller, SourceExe, SourceArchive, SourceInstallerArchive, SourceFolder}
+	states := []string{StateReceiving, StateUnpacking, StateReady, StateFailed}
+	errs := []string{"", ErrBadArchive, ErrNoSpace, ErrUnpackFailed, ErrNothingFound, ErrScanFailed, ErrNoInstaller, ErrUDFDisc, ErrMultiPart}
+	for _, src := range sources {
+		installs := src == SourceInstaller || src == SourceInstallerArchive
+		unpacks := src == SourceArchive || src == SourceInstallerArchive
+		for _, state := range states {
+			for _, phase := range []string{PhaseInstall, PhasePlay} {
+				for _, e := range errs {
+					a := sourceApp(src, state)
+					a.Phase, a.Error = phase, e
+					want := true
+					switch {
+					case (state == StateUnpacking || state == StateFailed) && !unpacks:
+						want = false
+					case phase == PhaseInstall && !installs:
+						want = false
+					case (e == ErrBadArchive || e == ErrUDFDisc || e == ErrMultiPart || e == ErrUnpackFailed) && !unpacks:
+						want = false
+					case e == ErrNoInstaller && (src != SourceInstallerArchive || state != StateFailed):
+						want = false
+					}
+					if got := a.Validate() == nil; got != want {
+						t.Errorf("%s %s %s %q: valid %v, want %v (%v)", src, state, phase, e, got, want, a.Validate())
+					}
+				}
+			}
+		}
+	}
+	if Installs(SourceArchive) || !Installs(SourceInstallerArchive) || !Unpacks(SourceInstallerArchive) || Unpacks(SourceFolder) {
+		t.Error("the source predicates")
+	}
+}
+
+func TestAppSplit(t *testing.T) {
+	game := "/var/mnt/SATA1TB"
+	split := func(src string) *App {
+		a := sourceApp(src, StateReady)
+		a.FilesDisk, a.FilesUUID = game, testUUID
+		return a
+	}
+	for _, src := range []string{SourceInstaller, SourceInstallerArchive} {
+		a := split(src)
+		if err := a.Validate(); err != nil || !a.Split() {
+			t.Errorf("%s split: %v", src, err)
+		}
+		a.FilesUsed = 5
+		if err := a.Validate(); err != nil {
+			t.Errorf("%s files_used: %v", src, err)
+		}
+	}
+	for _, src := range []string{SourceExe, SourceArchive, SourceFolder} {
+		if err := split(src).Validate(); err == nil {
+			t.Errorf("a split %s passed", src)
+		}
+	}
+	for name, f := range map[string]func(a *App){
+		"files_uuid missing":   func(a *App) { a.FilesUUID = "" },
+		"files_disk unknown":   func(a *App) { a.FilesDisk = "/home" },
+		"files_disk spelling":  func(a *App) { a.FilesDisk = "/mnt/SATA1TB" },
+		"files_disk empty":     func(a *App) { a.FilesDisk, a.FilesUUID = "", "" },
+		"same disk other uuid": func(a *App) { a.Disk, a.UUID = game, "b1b2c3d4-e5f6-4789-8abc-def012345678" },
+		"negative files_used":  func(a *App) { a.FilesUsed = -1 },
+	} {
+		a := split(SourceInstaller)
+		f(a)
+		if err := a.Validate(); err == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+	a := sourceApp(SourceInstaller, StateReady)
+	a.FilesUsed = 1
+	if err := a.Validate(); err == nil {
+		t.Error("files_used on one drive passed")
+	}
+
+	r := &Record{Schema: Schema, Apps: []*App{split(SourceInstaller)}}
+	if !r.Remove("az7tq2rkxva") || len(r.Leftovers) != 2 ||
+		r.Leftovers[0] != (Leftover{Disk: "/var", ID: "az7tq2rkxva"}) ||
+		r.Leftovers[1] != (Leftover{Disk: game, UUID: testUUID, ID: "az7tq2rkxva"}) {
+		t.Errorf("a split app's leftovers: %+v", r.Leftovers)
+	}
+	if _, err := Encode(r); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAppInstallers(t *testing.T) {
+	for name, f := range map[string]func(a *App){
+		"not a file":        func(a *App) { a.Installers = append(a.Installers, "other.exe") },
+		"twice case aside":  func(a *App) { a.Installers = append(a.Installers, "SETUP.exe") },
+		"installer missing": func(a *App) { a.Installers = []string{} },
+		"bin":               func(a *App) { a.Installers = append(a.Installers, "setup-1.bin") },
+		"too many": func(a *App) {
+			for i := range MaxInstallers {
+				p := fmt.Sprintf("d/%d.exe", i)
+				a.Files = append(a.Files, File{p, 1})
+				a.Installers = append(a.Installers, p)
+			}
+		},
+	} {
+		a := sourceApp(SourceInstaller, StateReady)
+		f(a)
+		if err := a.Validate(); err == nil {
+			t.Errorf("installer: %s passed", name)
+		}
+	}
+	for name, f := range map[string]func(a *App){
+		"outside setup/": func(a *App) { a.Installers = append(a.Installers, "other/setup.exe") },
+		"too deep":       func(a *App) { a.Installers = append(a.Installers, "setup/a/b/c/d/e/f/g/x.exe") },
+		"unlisted":       func(a *App) { a.Installer = "setup/other.exe" },
+		"none":           func(a *App) { a.Installer, a.Installers = "", []string{} },
+		"cmd character":  func(a *App) { a.Installers = append(a.Installers, "setup/a,b.exe") },
+	} {
+		a := sourceApp(SourceInstallerArchive, StateReady)
+		f(a)
+		if err := a.Validate(); err == nil {
+			t.Errorf("installer-archive: %s passed", name)
+		}
+	}
+	a := sourceApp(SourceInstallerArchive, StateReady)
+	a.Installers = append(a.Installers, "setup/a/b/c/d/e/f/x.exe")
+	if err := a.Validate(); err != nil {
+		t.Errorf("8 deep: %v", err)
+	}
+	for _, state := range []string{StateReceiving, StateUnpacking, StateFailed} {
+		a := sourceApp(SourceInstallerArchive, state)
+		a.Installer, a.Installers = "setup/setup.exe", []string{"setup/setup.exe"}
+		if err := a.Validate(); err == nil {
+			t.Errorf("installer-archive %s with an installer passed", state)
+		}
+	}
+	for _, src := range []string{SourceExe, SourceArchive, SourceFolder} {
+		a := sourceApp(src, StateReady)
+		a.Installers = []string{a.Files[0].Path}
+		if err := a.Validate(); err == nil {
+			t.Errorf("%s with installers passed", src)
+		}
+	}
+}
+
+// What a setup installed is never in files/, which holds the setup.
+func TestAppTargetsOfSetups(t *testing.T) {
+	c := Candidate{Target: "files/setup.exe", Workdir: "files", Args: []string{}, Label: "Setup", From: FromTyped}
+	for name, f := range map[string]func(a *App){
+		"target":    func(a *App) { a.Target = "files/setup.exe" },
+		"workdir":   func(a *App) { a.Target, a.Workdir = "pfx/drive_c/G/g.exe", "files" },
+		"candidate": func(a *App) { a.Candidates = []Candidate{c} },
+	} {
+		a := sourceApp(SourceInstaller, StateReady)
+		f(a)
+		if err := a.Validate(); err == nil {
+			t.Errorf("a setup's %s in files/ passed", name)
+		}
+		p := sourceApp(SourceFolder, StateReady)
+		f(p)
+		if p.Target == "files/setup.exe" {
+			p.Files = []File{{"setup.exe", 1}}
+		}
+		if err := p.Validate(); err != nil {
+			t.Errorf("a portable app's %s in files/: %v", name, err)
+		}
+	}
+}
+
+// roundOneRecord is what the first apps release (v20261204.004034)
+// wrote: no files_disk, files_uuid, installers or files_used, and the
+// source zip.
+const roundOneRecord = `{"schema":1,
+ "retired":["apps/aq3x7kd2mwp"],
+ "leftovers":[{"disk":"/var/mnt/SATA1TB","uuid":"` + testUUID + `","id":"ab2cd3ef4gh"}],
+ "apps":[{"id":"aq3x7kd2mwp","key":"aq3x7kd2mwp-1","name":"Heroes of Might and Magic 3","kind":"windows",
+          "source":"installer","disk":"/var/mnt/SATA1TB","uuid":"` + testUUID + `",
+          "files":[{"path":"setup_heroes_3_(12345).exe","size":1234567},{"path":"setup_heroes_3_(12345)-1.bin","size":987654321},{"path":"extras/setup_bonus.exe","size":5}],
+          "installer":"setup_heroes_3_(12345).exe","state":"ready","error":"","phase":"play",
+          "target":"pfx/drive_c/GOG Games/HoMM 3 Complete/HEROES3.exe","workdir":"pfx/drive_c/GOG Games/HoMM 3 Complete","args":[],
+          "candidates":[{"target":"pfx/drive_c/GOG Games/HoMM 3 Complete/HEROES3.exe","workdir":"pfx/drive_c/GOG Games/HoMM 3 Complete","args":[],"label":"Heroes of Might and Magic 3","from":"start-menu"}],
+          "used":1987654321,"created":"2026-12-03T10:00:00Z","scanned_at":"2026-12-03T10:40:00Z","installed_at":"2026-12-03T10:40:00Z"},
+         {"id":"az7tq2rkxva","key":"az7tq2rkxva","name":"Portable","kind":"windows","source":"zip","disk":"/var","uuid":"",
+          "files":[{"path":"game.zip","size":100}],"installer":"","state":"failed","error":"bad-archive","phase":"play",
+          "target":"","workdir":"","args":[],"candidates":[],"used":0,"created":"2026-12-03T11:00:00Z","scanned_at":"","installed_at":""},
+         {"id":"ab4cd3ef4gh","key":"ab4cd3ef4gh","name":"Late","kind":"windows","source":"installer","disk":"/var","uuid":"",
+          "files":[{"path":"a/b/install.exe","size":1},{"path":"setup.exe","size":1}],"installer":"a/b/install.exe","state":"ready","error":"","phase":"install",
+          "target":"","workdir":"","args":[],"candidates":[],"used":0,"created":"2026-12-03T11:00:00Z","scanned_at":"","installed_at":""}]}`
+
+func TestDecodeRoundOne(t *testing.T) {
+	r, err := Decode([]byte(roundOneRecord))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, z, late := r.Apps[0], r.Apps[1], r.Apps[2]
+	if h.FilesDisk != h.Disk || h.FilesUUID != testUUID || h.Split() || h.FilesUsed != 0 ||
+		!reflect.DeepEqual(h.Installers, []string{"setup_heroes_3_(12345).exe", "extras/setup_bonus.exe"}) {
+		t.Errorf("installer app: %+v", h)
+	}
+	if z.Source != SourceArchive || z.FilesDisk != "/var" || z.FilesUUID != "" || z.State != StateFailed || z.Error != ErrBadArchive ||
+		len(z.Installers) != 0 {
+		t.Errorf("zip app: %+v", z)
+	}
+	if !reflect.DeepEqual(late.Installers, []string{"a/b/install.exe", "setup.exe"}) {
+		t.Errorf("an installer ranked lower goes first: %q", late.Installers)
+	}
+	b, err := Encode(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte(`"source":"archive"`)) || !bytes.Contains(b, []byte(`"files_disk":"/var/mnt/SATA1TB"`)) {
+		t.Errorf("encoded %s", b)
+	}
+	again, err := Decode(b)
+	if err != nil || !reflect.DeepEqual(again, r) {
+		t.Errorf("round trip: %v\n%+v\n%+v", err, again, r)
+	}
 }

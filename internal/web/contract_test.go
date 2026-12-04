@@ -140,7 +140,8 @@ func testFixtures(t *testing.T) *fixtureSet {
 // plus rollback-forward (a newer next_boot with nothing staged), the
 // extensions' (an image downloading, a change waiting for a restart, and
 // extensions that need attention) and Apps' (none yet, an upload and an
-// unpack, an installer running in the stream, and apps that need a choice).
+// unpack, an installer running in the stream, apps that need a choice,
+// installers in archives, and installers kept on a drive that is away).
 var appendixB = map[string][]string{
 	"presets": {"idle", "headless", "streaming", "pairing-1", "pairing-2", "keep-awake", "busy-web", "idle-countdown",
 		"no-wol", "empty", "ssh-on", "signed-out", "first-run",
@@ -151,7 +152,7 @@ var appendixB = map[string][]string{
 		"installer-code", "installer-waived", "installer-one-disk", "installer-no-disk",
 		"installer-source-error", "installer-two-vaporos", "installer-failed",
 		"extensions-installing", "extensions-restart", "extensions-attention",
-		"apps-empty", "apps-uploading", "apps-installing", "apps-pick"},
+		"apps-empty", "apps-uploading", "apps-installing", "apps-pick", "apps-archive", "apps-split"},
 	"scripts": {"stream", "stream-end", "pair", "update", "power-off", "wake", "reset"},
 }
 
@@ -980,8 +981,14 @@ var parityOS = []parityCase{
 	{"POST", "/apps", `{"name":"","source":"exe","disk":"/var","files":[{"path":"game.exe","size":1}]}`},
 	{"POST", "/apps", `{"name":"Game","source":"exe","disk":"/var","files":[{"path":"../game.exe","size":1}]}`},
 	{"POST", "/apps", `{"name":"Game","source":"exe","disk":"/var","files":[{"path":"a.exe","size":1},{"path":"b.exe","size":1}]}`},
-	{"POST", "/apps", `{"name":"Game","source":"zip","disk":"/var","files":[{"path":"game.exe","size":1}]}`},
-	{"POST", "/apps", `{"name":"Game","source":"installer","disk":"/var","files":[{"path":"a.exe","size":1},{"path":"b.exe","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"zip","disk":"/var","files":[{"path":"game.zip","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"archive","disk":"/var","files":[{"path":"game.exe","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"archive","disk":"/var","files":[{"path":"game.part2.rar","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"installer-archive","disk":"/var","files":[{"path":"setup.7z","size":1}],"installer":"setup.exe"}`},
+	{"POST", "/apps", `{"name":"Game","source":"exe","disk":"/var","files_disk":"/var/mnt/Games","files":[{"path":"game.exe","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"installer","disk":"/var","files":[{"path":"readme.txt","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"installer","disk":"/var","files":[{"path":"a.exe","size":1},{"path":"b.exe","size":1}],"installer":"c.exe"}`},
+	{"POST", "/apps", `{"name":"Game","source":"installer","disk":"/var","files_disk":"/var/mnt/Nope","files":[{"path":"a.exe","size":1}]}`},
 	{"POST", "/apps", `{"name":"Game","source":"installer","disk":"/var","files":[{"path":"set%up.exe","size":1}]}`},
 	{"POST", "/apps", `{"name":"Game","source":"folder","disk":"/var","files":[{"path":"G/readme.txt","size":1}]}`},
 	{"POST", "/apps", `{"name":"Game","source":"folder","disk":"/var","files":[{"path":"G/a.exe","size":1},{"path":"g/A.exe","size":1}]}`},

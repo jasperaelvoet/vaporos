@@ -60,7 +60,21 @@ func (a *App) Root() string {
 	return p.Dir()
 }
 
-// Locate is the one judgement of whether a's files can be used: the
+// FilesPlace is where a's files root is: its root's place unless a
+// setup's files are on another drive.
+func (a *App) FilesPlace() (gamedrive.Place, error) { return PlaceFor(a.FilesDisk, a.ID) }
+
+// FilesRoot is the folder that holds a's files/, "" when its files_disk
+// names no place.
+func (a *App) FilesRoot() string {
+	p, err := a.FilesPlace()
+	if err != nil {
+		return ""
+	}
+	return p.Dir()
+}
+
+// Locate is the one judgement of whether a's root can be used: the
 // mount of its drive, or a refusal whose gamedrive.CodeOf is
 // drive-not-connected or files-missing.
 func Locate(ms []gamedrive.Mount, a *App) (gamedrive.Mount, error) {
@@ -69,6 +83,16 @@ func Locate(ms []gamedrive.Mount, a *App) (gamedrive.Mount, error) {
 		return gamedrive.Mount{}, err
 	}
 	return gamedrive.Locate(ms, p, a.UUID)
+}
+
+// LocateFiles is Locate for a's files root (the same as Locate unless
+// the app is split).
+func LocateFiles(ms []gamedrive.Mount, a *App) (gamedrive.Mount, error) {
+	p, err := a.FilesPlace()
+	if err != nil {
+		return gamedrive.Mount{}, err
+	}
+	return gamedrive.Locate(ms, p, a.FilesUUID)
 }
 
 // Folder is disk's apps/ folder, where its roots and its trash are.

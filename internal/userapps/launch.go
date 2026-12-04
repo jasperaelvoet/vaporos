@@ -93,6 +93,11 @@ func (helper) LaunchHook(ctx context.Context, l *extensions.Launch) error {
 		if with, l.Dir, err = installRun(a, root); err != nil {
 			return err
 		}
+		if a.Split() {
+			// pressure-vessel's container shares the drives VaporOS mounts
+			// below /var/mnt only through this.
+			l.Env = addMount(l.Env, path.Join(a.FilesRoot(), filesDir))
+		}
 	} else if with, l.Dir, err = playRun(a, root); err != nil {
 		return err
 	}
@@ -105,7 +110,10 @@ func (helper) LaunchHook(ctx context.Context, l *extensions.Launch) error {
 	return nil
 }
 
-// reach is the place's judgement of a's files (Places), as a refusal the
+// hookFree is the free space the hook goes by (a seam for tests).
+var hookFree = gamedrive.Free
+
+// reach is the place's judgement of a's root (Places), as a refusal the
 // person can act on.
 func reach(a *App) error {
 	ms, err := gamedrive.ReadMounts()
@@ -116,6 +124,25 @@ func reach(a *App) error {
 		switch code := gamedrive.CodeOf(err); code {
 		case CodeNotConnected, CodeFilesMissing:
 			return extensions.Refuse(code, err)
+		}
+		return err
+	}
+	return nil
+}
+
+// reachFiles is the place's judgement of a split app's files root, as
+// the installer's refusals.
+func reachFiles(a *App) error {
+	ms, err := gamedrive.ReadMounts()
+	if err != nil {
+		return err
+	}
+	if _, err := LocateFiles(ms, a); err != nil {
+		switch gamedrive.CodeOf(err) {
+		case CodeNotConnected:
+			return extensions.Refuse(CodeInstallerNotConnected, err)
+		case CodeFilesMissing:
+			return extensions.Refuse(CodeInstallerMissing, err)
 		}
 		return err
 	}
@@ -166,16 +193,39 @@ func startArg(argv []string, root string) (int, error) {
 }
 
 // installRun is the install run: cmd running run.bat with the installer,
-// msiexec in front of an .msi, in the installer's folder. It writes the
-// batch and registry files and touches the marker vosd's end-of-install
-// watch goes by.
+// msiexec in front of an .msi, in the installer's folder (in the files
+// root, which may be on another drive). It writes the batch and registry
+// files and touches the marker vosd's end-of-install watch goes by.
 func installRun(a *App, root string) ([]string, string, error) {
 	if a.Installer == "" {
 		return nil, "", fmt.Errorf("%s is in phase install without an installer", a.ID)
 	}
+	if a.Split() {
+		if err := reachFiles(a); err != nil {
+			return nil, "", err
+		}
+	}
+	p, err := a.Place()
+	if err != nil {
+		return nil, "", err
+	}
+	var need int64
+	for _, f := range a.Files {
+		need += f.Size
+	}
+	if free, err := hookFree(root); err == nil && int64(min(free, 1<<62)) < Reserve(p.System)+need {
+		return nil, "", refusal(CodeNoSpace, "%d bytes free on %s, less than %d kept free and the %d the setup's files take", free, p.Name, Reserve(p.System), need)
+	}
+	froot := a.FilesRoot()
+	if !gamedrive.SafePath(froot) {
+		return nil, "", fmt.Errorf("the files root %q holds characters cmd would misread", froot)
+	}
+	if err := CheckInstallerPath(a.Installer); err != nil {
+		return nil, "", err
+	}
 	rel := path.Join(filesDir, a.Installer)
-	if err := regularFile(root, rel); err != nil {
-		return nil, "", extensions.Refuse(CodeFilesMissing, err)
+	if err := regularFile(froot, rel); err != nil {
+		return nil, "", extensions.Refuse(CodeInstallerMissing, err)
 	}
 	for _, f := range []struct{ rel, text string }{{regRel, regText}, {runBatRel, runBat}} {
 		if err := writeIfChanged(root, f.rel, f.text); err != nil {
@@ -189,8 +239,8 @@ func installRun(a *App, root string) ([]string, string, error) {
 	if IsMSI(a.Installer) {
 		with = append(with, msiexecExe, "/i")
 	}
-	with = append(with, dosPath(path.Join(root, rel)))
-	return with, filepath.Dir(filepath.Join(root, rel)), nil
+	with = append(with, dosPath(path.Join(froot, rel)))
+	return with, filepath.Dir(filepath.Join(froot, rel)), nil
 }
 
 // playRun is the program the app starts, as a Unix path (Proton takes
@@ -235,6 +285,26 @@ func writeIfChanged(root, rel, text string) error {
 
 // dosPath is p as Wine sees it: Proton maps Z: to /.
 func dosPath(p string) string { return "Z:" + strings.ReplaceAll(p, "/", `\`) }
+
+// addMount adds dir to STEAM_COMPAT_MOUNTS in env, a colon list whose
+// other paths stay.
+func addMount(env []string, dir string) []string {
+	var list []string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "STEAM_COMPAT_MOUNTS="); ok {
+			for _, x := range strings.Split(v, ":") {
+				if x != "" && !slices.Contains(list, x) {
+					list = append(list, x)
+				}
+			}
+			break
+		}
+	}
+	if !slices.Contains(list, dir) {
+		list = append(list, dir)
+	}
+	return setEnv(env, "STEAM_COMPAT_MOUNTS", strings.Join(list, ":"))
+}
 
 // setEnv sets key in env, replacing every value it had.
 func setEnv(env []string, key, val string) []string {

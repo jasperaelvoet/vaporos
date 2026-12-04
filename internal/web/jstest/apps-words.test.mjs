@@ -1,10 +1,14 @@
-// Unit tests for static/js/apps-words.js: what System › Apps and its row on
-// System say from GET /apps documents (docs/CONTRACTS.md "Apps"), and the
-// rules the page checks before it sends.
+// Unit tests for static/js/apps-words.js and apps-files.js: what System ›
+// Apps and its row on System say from GET /apps documents (docs/CONTRACTS.md
+// "Apps"), and the rules the sheets check before they send.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import * as W from '../static/js/apps-words.js';
+import { readFileSync } from 'node:fs';
+import * as Words from '../static/js/apps-words.js';
+import * as Files from '../static/js/apps-files.js';
 import { confirmCopy } from '../static/js/confirms.js';
+
+const W = { ...Words, ...Files };
 
 const GB = 1e9;
 const app = (over = {}) => ({
@@ -28,14 +32,15 @@ test('the steps an app goes through, the first not done current', () => {
   assert.equal(st(app({ state: 'receiving', steam: { status: 'pending' } })), 'upload:current steam: install: play:');
   assert.equal(st(app()), 'upload:done steam:done install:current play:');
   assert.equal(st(app({ phase: 'play', target: 'pfx/drive_c/G/g.exe' })), 'upload:done steam:done install:done play:done');
-  assert.equal(st(app({ source: 'zip', state: 'unpacking', phase: 'play' })), 'upload:done unpack:current steam:done play:');
+  assert.equal(st(app({ source: 'archive', state: 'unpacking', phase: 'play' })), 'upload:done unpack:current steam:done play:');
+  assert.equal(st(app({ source: 'installer-archive', state: 'unpacking', installer: '', installers: [] })), 'upload:done unpack:current steam:done install: play:');
   assert.equal(st(app({ source: 'exe', phase: 'play', target: 'files/g.exe', steam: { status: 'pending' } })), 'upload:done steam:current play:');
 });
 
 test('a card: its state word, line, bar and the Steam line', () => {
-  let L = W.look(app({ state: 'failed', error: 'bad-archive', source: 'zip' }));
+  let L = W.look(app({ state: 'failed', error: 'bad-archive', source: 'archive', files: [{ path: 'G.7z', size: 1, received: 1 }] }));
   assert.equal(L.fault, true);
-  assert.match(L.line, /can't be unpacked/);
+  assert.equal(L.line, "This archive can't be unpacked. Unpack it on your computer and add the folder instead.");
   assert.equal(W.look(app({ state: 'failed', error: 'odd' })).line, "Unpacking didn't finish. Remove it and add it again.");
 
   const rx = app({ state: 'receiving', bytes: 4.3 * GB, received: 1.2 * GB, files: [{ path: 'a.exe', size: 4.3 * GB, received: 1.2 * GB }] });
@@ -50,9 +55,15 @@ test('a card: its state word, line, bar and the Steam line', () => {
   L = W.look(app({ state: 'unpacking', source: 'zip', job: { kind: 'unpack', bytes: 5e8, total: 2e9 } }));
   assert.deepEqual([L.plain, L.bar.value, L.bar.text], ['Unpacking', 25, '0.5 of 2.0 GB']);
   assert.equal(W.look(app({ state: 'unpacking', job: { kind: 'unpack' } })).bar.value, null);
+  assert.equal(W.look(app({ state: 'unpacking', job: { kind: 'unpack', bytes: 0, total: 0 } })).bar.text, 'Getting ready');
+  L = W.look(app({ state: 'unpacking', job: { kind: 'unpack', bytes: 1.5e9, total: 0 } }));
+  assert.deepEqual([L.bar.value, L.bar.text], [null, '1.5 GB so far'], 'bsdtar without its read position: only what was written');
 
   assert.equal(W.look(app({ running: true })).plain, 'Installing');
   assert.equal(W.look(app()).line, 'Start Heroes 3 in Steam to run its installer in your stream.');
+  assert.equal(W.look(app()).hint, W.INSTALL_HINT);
+  assert.match(W.INSTALL_HINT, /DirectX or Visual C\+\+.*FitGirl.*2 GB limit/);
+  assert.equal(W.look(app({ phase: 'play', target: 'files/g.exe' })).hint, '');
   L = W.look(app({ steam: { status: 'pending' } }));
   assert.equal(L.pending, true);
   assert.equal(W.PENDING, 'Shows in Steam once Steam restarts');
@@ -122,10 +133,9 @@ test('what was picked becomes POST /apps', () => {
   let P = W.plan([f('setup_h3_(1).exe'), f('setup_h3_(1)-1.bin', 1e9)], 'installer');
   assert.deepEqual([P.source, P.installer, P.installers, P.total, P.error], ['installer', 'setup_h3_(1).exe', ['setup_h3_(1).exe'], 1e9 + 10, '']);
   P = W.plan([f('D/redist/vcredist.exe'), f('D/Setup.exe'), f('D/tool.msi'), f('D/data.bin')], 'installer');
-  assert.deepEqual(P.installers, ['D/Setup.exe', 'D/tool.msi', 'D/redist/vcredist.exe'], 'shallowest, setup first');
+  assert.deepEqual(P.installers, ['Setup.exe', 'tool.msi', 'redist/vcredist.exe'], 'shallowest, setup first, D/ left out');
   assert.match(W.plan([f('a.bin')], 'installer').error, /no \.exe or \.msi/);
   assert.equal(W.plan([f('game.exe')], 'portable').source, 'exe');
-  assert.equal(W.plan([f('game.zip')], 'portable').source, 'zip');
   assert.equal(W.plan([f('G/game.exe'), f('G/data.pak')], 'portable').source, 'folder');
   assert.match(W.plan([f('G/readme.txt')], 'portable').error, /no \.exe/);
   assert.match(W.plan([], 'portable').error, /Choose the game/);
@@ -140,6 +150,20 @@ test('a first guess at the name', () => {
   assert.equal(W.prettyName('Celeste'), 'Celeste');
   assert.equal(W.prettyName('Downloads/install-thing.msi'), 'Thing');
   assert.equal(W.prettyName('setup.exe'), 'Setup');
+  // Repacks and scene releases: the game's name, less version, extras and group.
+  for (const [p, want] of [
+    ['Cyberpunk 2077 - Ultimate Edition, v2.21 + All DLCs [FitGirl Repack]', 'Cyberpunk 2077 - Ultimate Edition'],
+    ['Elden Ring - Deluxe Edition [DODI Repack]', 'Elden Ring - Deluxe Edition'],
+    ['Hollow Knight - DODI Repack', 'Hollow Knight'],
+    ['Gothic.II.Gold.Edition-ElAmigos', 'Gothic II Gold Edition'],
+    ['The.Witcher.3.Wild.Hunt.v1.32-GOG', 'The Witcher 3 Wild Hunt'],
+    ['setup_cyberpunk_2077_2.1_(12345).exe', 'Cyberpunk 2077 2.1'],
+    ['Stardew Valley (v1.6.8).7z', 'Stardew Valley'],
+    ['Factorio Build 12345.zip', 'Factorio'],
+    ['Diablo.part1.rar', 'Diablo'],
+    ['X-COM', 'X-COM'],
+    ['Spider-Man Remastered', 'Spider-Man Remastered'],
+  ]) assert.equal(W.prettyName(p), want, p);
 });
 
 test('arguments: a line of words, quotes keep two together', () => {
@@ -180,4 +204,102 @@ test('the remove confirm names the drive and what goes', () => {
   assert.equal(c.body, 'Its folder on SATA1TB is deleted, saves included (12 GB). Its tile leaves Steam once Steam restarts.');
   assert.equal(c.tone, 'danger');
   assert.match(confirmCopy('restart-steam').body, /power menu has Restart Steam/);
+});
+
+test('errors in words, by error, archive and source', () => {
+  const f = (path) => [{ path, size: 1, received: 1 }];
+  const line = (over) => W.look(app({ state: 'failed', name: 'Doom', ...over })).line;
+  assert.equal(line({ source: 'archive', error: 'bad-archive', files: f('Doom.rar') }), "This archive can't be unpacked. Unpack it on your computer and add the folder instead.");
+  assert.equal(line({ source: 'installer-archive', error: 'bad-archive', files: f('Doom.zip') }), "This archive can't be unpacked. Unpack it on your computer and add the installer's folder instead.");
+  assert.equal(line({ source: 'archive', error: 'bad-archive', files: f('Doom.ISO') }), "VaporOS can't read this disc image. Copy the disc's files to a folder and add that.");
+  assert.equal(line({ source: 'archive', error: 'udf-disc', files: f('Doom.iso') }), "This disc image is in a format VaporOS can't read. Copy the disc's files to a folder and add that.");
+  assert.equal(line({ source: 'archive', error: 'multi-part', files: f('Doom.rar') }), W.MULTI_PART);
+  assert.equal(line({ source: 'installer-archive', error: 'no-installer', files: f('Doom.7z') }),
+    "There's no installer in Doom's archive. Remove it, then add it again as a game that's ready to play, or add the installer's folder.");
+  assert.deepEqual([W.SOURCES.archive, W.SOURCES['installer-archive'], W.FROM['drive-c']], ['Archive', 'Installer in an archive', 'Drive C']);
+  assert.equal(W.SOURCES.zip, undefined);
+});
+
+test('the sources: which install, which unpack', () => {
+  assert.deepEqual(['installer', 'installer-archive', 'exe', 'archive', 'folder'].map((s) => [W.installs(s), W.unpacks(s), W.portable(s)]),
+    [[true, false, false], [true, true, false], [false, false, true], [false, true, true], [false, false, true]]);
+  assert.equal(W.installs(app()), true);
+});
+
+test("an installer kept on another drive: both drives, each where it's needed", () => {
+  const games = { label: 'Games', connected: true };
+  const away = { label: 'USB', connected: false };
+  const x = app({ disk: '/var', files_disk: '/var/mnt/USB', files_drive: { label: 'USB', connected: true } });
+  assert.equal(W.split(x), true);
+  assert.equal(W.split(app({ files_disk: '/var' })), false);
+  assert.equal(W.driveText(x), 'Installer on USB · Installs to System drive');
+  assert.equal(W.driveText(app({ drive: games, files_disk: '/var', files_drive: games })), 'Games');
+  // Its installer's drive away: it can't install, but it can still play.
+  const gone = { ...x, files_drive: away };
+  assert.equal(W.reachable(gone), false);
+  assert.equal(W.canStart(gone, { streaming: true }), false);
+  let L = W.look(gone);
+  assert.deepEqual([L.plain, L.line], ['Drive not connected', "USB, which holds Heroes 3's installer, isn't connected. Connect it to use Heroes 3."]);
+  const played = { ...gone, phase: 'play', target: 'pfx/drive_c/G/g.exe' };
+  assert.equal(W.reachable(played), true);
+  assert.equal(W.canStart(played, { streaming: true }), true);
+  assert.equal(W.look(played).plain, 'Ready to play');
+  // Running the installer again would need the drive that is away.
+  assert.equal(W.canReinstall(played), false);
+  assert.equal(W.canReinstall({ ...played, files_drive: { label: 'USB', connected: true } }), true);
+  assert.equal(W.canReinstall({ ...played, files_drive: { label: 'USB', connected: true }, running: true }), false);
+  assert.equal(W.canReinstall({ ...played, phase: 'install' }), false);
+  // Uploads go to the installer's drive alone.
+  const rx = { ...x, state: 'receiving', drive: { label: '', connected: false } };
+  assert.equal(W.reachable(rx), true);
+  assert.equal(W.reachable({ ...rx, files_drive: away }), false);
+  // The drive it installs to away: the old words.
+  L = W.look({ ...x, drive: { label: 'SATA1TB', connected: false } });
+  assert.equal(L.line, "SATA1TB isn't connected. Connect it to use Heroes 3.");
+  const c = confirmCopy(W.removeId(x), W.removeVars({ ...x, used: 12.4 * GB }));
+  assert.equal(c.body, 'Its folders on the system drive and USB are deleted, saves included (12 GB). Its tile leaves Steam once Steam restarts.');
+  assert.equal(W.removeId(app()), 'app-remove');
+});
+
+// The vectors RankInstallers (internal/userapps) runs too.
+const RANK = JSON.parse(readFileSync(new URL('../../userapps/testdata/rank-installers.json', import.meta.url), 'utf8'));
+
+test('installers are ranked as the box ranks them', () => {
+  assert.ok(RANK.cases.length >= 6);
+  for (const c of RANK.cases) assert.deepEqual(W.rankInstallers(c.source, c.files), c.want, c.name);
+});
+
+test('the installer kind: a folder loses its top folder, an archive is one, parts are refused', () => {
+  const f = (path, size = 10) => ({ path, size });
+  const top = 'Cyberpunk 2077 - Ultimate Edition, v2.21 + All DLCs [FitGirl Repack]';
+  const picked = [f(`${top}/MD5/QuickSFV.EXE`), f(`${top}/MD5/fitgirl-bins.md5`), f(`${top}/fg-01.bin`, 4e9), f(`${top}/fg-02.bin`, 3e9), f(`${top}/setup.exe`, 5e6)];
+  let P = W.plan(picked, 'installer');
+  assert.equal(P.error, '');
+  assert.deepEqual([P.source, P.installer, P.installers, P.strip], ['installer', 'setup.exe', ['setup.exe', 'MD5/QuickSFV.EXE'], top]);
+  assert.deepEqual(P.files.map((x) => [x.path, x.i]), [['MD5/QuickSFV.EXE', 0], ['MD5/fitgirl-bins.md5', 1], ['fg-01.bin', 2], ['fg-02.bin', 3], ['setup.exe', 4]]);
+  assert.equal(W.prettyName(P.strip), 'Cyberpunk 2077 - Ultimate Edition');
+  // Ready to run keeps the folder: it is the game's.
+  P = W.plan([f('Game/game.exe'), f('Game/data.pak')], 'portable');
+  assert.deepEqual([P.source, P.strip, P.files[0].path], ['folder', '', 'Game/game.exe']);
+  // Two top folders: nothing is left out.
+  P = W.plan([f('A/setup.exe'), f('B/data.bin')], 'installer');
+  assert.deepEqual([P.strip, P.installer], ['', 'A/setup.exe']);
+  P = W.plan([f('setup.exe'), f('Data/x.cab')], 'installer');
+  assert.equal(P.strip, '', 'a file at the top: no common folder');
+
+  for (const [name, source] of [['Witcher 3.7z', 'installer-archive'], ['disc.ISO', 'installer-archive'], ['game.zip', 'installer-archive'], ['G.part1.rar', 'installer-archive']]) {
+    P = W.plan([f(name)], 'installer');
+    assert.deepEqual([P.source, P.installer, P.installers, P.error], [source, '', [], ''], name);
+  }
+  assert.equal(W.plan([f('Folder/game.rar')], 'installer').source, 'installer-archive', 'its folder left out');
+  assert.equal(W.plan([f('game.7z')], 'portable').source, 'archive');
+  assert.equal(W.plan([f('game.zip')], 'portable').source, 'archive');
+  for (const parts of [[f('g.part2.rar')], [f('g.7z.001')], [f('g.part1.rar'), f('g.part2.rar')], [f('g.zip'), f('g.z01')], [f('g.rar'), f('g.r00')]]) {
+    for (const k of ['installer', 'portable']) assert.equal(W.plan(parts, k).error, W.MULTI_PART, `${k} ${parts.map((x) => x.path)}`);
+  }
+  // Beside an installer, numbered files are its own.
+  assert.equal(W.plan([f('setup.exe'), f('data.001')], 'installer').error, '');
+  assert.equal(W.isPart('g.part1.rar'), false);
+  assert.equal(W.isPart('g.part02.rar'), true);
+  assert.equal(W.plan([f('a,b.exe')], 'installer').error, W.INSTALLER_NAME);
 });

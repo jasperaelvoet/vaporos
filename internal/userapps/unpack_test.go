@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"hash/crc32"
 	"io/fs"
 	"os"
@@ -81,8 +82,8 @@ func TestUnpack(t *testing.T) {
 	progressEvery = 0
 	t.Cleanup(func() { progressEvery = 250 * time.Millisecond })
 
-	code, out, errs := b.run("unpack", "--root", root, "--zip", "game.zip")
-	if code != 0 || out != "{}\n" {
+	code, out, errs := b.run("unpack", "--files-root", root, "--archive=game.zip")
+	if code != 0 || out != fmt.Sprintf(`{"bytes":%d}`+"\n", len("MZ game")+len(big)+len("MZ tool")+len("#!/bin/sh")) {
 		t.Fatalf("exit %d, %q, stderr %q", code, out, errs)
 	}
 	files := filepath.Join(root, "files")
@@ -160,7 +161,6 @@ func TestUnpackRefuses(t *testing.T) {
 		"trailing dot": {[]zipItem{{name: "Game./a.txt", body: "a"}}, ErrBadArchive},
 		"too deep":     {[]zipItem{{name: deep, body: "a"}}, ErrBadArchive},
 		"encrypted":    {[]zipItem{stored("secret.txt", "xxxx", 4, 0x1, zip.Store)}, ErrBadArchive},
-		"lzma":         {[]zipItem{stored("a.txt", "xxxx", 4, 0, 14)}, ErrBadArchive},
 		"bomb":         {[]zipItem{stored("big.bin", "xxxx", 100<<30, 0, zip.Store)}, ErrBadArchive},
 		"lies":         {[]zipItem{stored("a.txt", "hello world", 5, 0, zip.Store)}, ErrBadArchive},
 		"short":        {[]zipItem{stored("a.txt", "hi", 5, 0, zip.Store)}, ErrBadArchive},
@@ -168,7 +168,7 @@ func TestUnpackRefuses(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b := newCLIBox(t)
 			root := b.zipApp(testZip(t, tc.items...))
-			code, out, errs := b.run("unpack", "--root", root, "--zip", "game.zip")
+			code, out, errs := b.run("unpack", "--files-root", root, "--archive=game.zip")
 			if code != 1 || out != `{"refused":"`+tc.code+`"}`+"\n" {
 				t.Fatalf("exit %d, %q, stderr %q", code, out, errs)
 			}
@@ -190,11 +190,11 @@ func TestUnpackNoSpace(t *testing.T) {
 	root := b.zipApp(testZip(t, zipItem{name: "a.txt", body: "hello"}))
 	t.Cleanup(func() { unpackFree = freeAt })
 	unpackFree = func(int) int64 { return Reserve(true) + 2 }
-	if code, out, _ := b.run("unpack", "--root", root, "--zip", "game.zip"); code != 1 || out != `{"refused":"no-space"}`+"\n" {
+	if code, out, _ := b.run("unpack", "--files-root", root, "--archive=game.zip"); code != 1 || out != `{"refused":"no-space"}`+"\n" {
 		t.Fatalf("exit %d, %q", code, out)
 	}
 	unpackFree = func(int) int64 { return Reserve(true) + 5 }
-	if code, out, _ := b.run("unpack", "--root", root, "--zip", "game.zip"); code != 0 || out != "{}\n" {
+	if code, out, _ := b.run("unpack", "--files-root", root, "--archive=game.zip"); code != 0 || out != `{"bytes":5}`+"\n" {
 		t.Fatalf("just enough: exit %d, %q", code, out)
 	}
 }
@@ -205,7 +205,7 @@ func TestUnpackAgain(t *testing.T) {
 	b := newCLIBox(t)
 	root := b.zipApp(testZip(t, zipItem{name: "new.txt", body: "new"}))
 	cliWrite(t, filepath.Join(root, "files", "game", "old.txt"), []byte("old"))
-	if code, out, errs := b.run("unpack", "--root", root, "--zip", "game.zip"); code != 0 {
+	if code, out, errs := b.run("unpack", "--files-root", root, "--archive=game.zip"); code != 0 {
 		t.Fatalf("exit %d, %q, %q", code, out, errs)
 	}
 	if _, err := os.Lstat(filepath.Join(root, "files", "game", "old.txt")); err == nil {

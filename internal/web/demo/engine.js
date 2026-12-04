@@ -2999,8 +2999,9 @@ const EXTENSIONS = [
 
 // ---------- Apps (devserver_apps_test.go) ----------
 
-// A finished zip unpacks in APP_UNPACK_STEPS steps of APP_TICK, then is
-// scanned; a tile started in the stream runs for APP_INSTALL_RUN (an
+// A finished archive unpacks in APP_UNPACK_STEPS steps of APP_TICK, then
+// is scanned (an installer's archive is then ready to install from
+// APP_SETUP_INSTALLER); a tile started in the stream runs for APP_INSTALL_RUN (an
 // installer, then the scan of what it installed) or APP_PLAY_RUN; Restart
 // Steam adds the pending tiles after APP_RESTART.
 const APP_TICK = 400;
@@ -3011,6 +3012,11 @@ const APP_UNPACK_STEPS = 5;
 const APP_MAX_CHUNK = 16 << 20;
 const APP_TOTAL = 2 ** 40; // userapps.MaxTotalBytes
 const APP_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
+const APP_SETUP_INSTALLER = 'setup/setup.exe';
+const APP_MAX_INSTALLERS = 50; // userapps.MaxInstallers
+const APP_MAX_INSTALLERS_BYTES = 16 << 10;
+const APP_MAX_SETUP_DEPTH = 8;
+const APP_MULTI_PART = 'VaporOS takes an archive in one file. Unpack it on your computer and add the folder instead.';
 
 const appList = (doc) => asList(asObj(doc).apps).map(asObj);
 const findApp = (e, id) => appList(e.doc('apps')).find((x) => asStr(x.id) === id) || null;
@@ -3022,7 +3028,16 @@ const appGameRunning = (e) => appList(e.doc('apps')).some((x) => x.running === t
 const isCc = (s) => /\p{Cc}/u.test(s);
 const suffixFold = (s, suf) => s.toLowerCase().endsWith(suf);
 const isExe = (p) => suffixFold(p, '.exe');
-const isZip = (p) => suffixFold(p, '.zip');
+const isArchive = (p) => ['.zip', '.7z', '.rar', '.iso'].some((x) => suffixFold(p, x));
+const APP_PART_RES = [/\.part0*([2-9]|[1-9]\d+)\.rar$/i, /\.r\d\d$/i, /\.\d{3}$/i, /\.z\d\d$/i];
+const isMultiPart = (name) => APP_PART_RES.some((re) => re.test(name));
+// The sources' predicates (userapps.Installs, Unpacks).
+const appInstalls = (src) => src === 'installer' || src === 'installer-archive';
+const appUnpacks = (src) => src === 'archive' || src === 'installer-archive';
+// appFilesDisk and appFilesDrive are x's files place (its place in a
+// document from before files_disk).
+const appFilesDisk = (x) => asStr(x.files_disk) || asStr(x.disk);
+const appFilesDrive = (x) => (has(x, 'files_drive') ? x.files_drive : x.drive);
 const isInstaller = (p) => isExe(p) || suffixFold(p, '.msi');
 const pathDir = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '.');
 const pathBase = (p) => p.slice(p.lastIndexOf('/') + 1);
@@ -3102,13 +3117,22 @@ function appCheckInstaller(p) {
   return isInstaller(p) ? '' : `${goQuote(p)} is not an .exe or .msi`;
 }
 
-function appCheckTarget(p) {
+const underFiles = (p) => p === 'files' || p.startsWith('files/');
+
+function appCheckTarget(p, installs) {
   const err = appCheckRel(p, 40);
   if (err) return err;
   if (!isExe(p)) return `${goQuote(p)} is not an .exe`;
   if (p.toLowerCase().startsWith('pfx/drive_c/windows/')) return `${goQuote(p)} is part of Wine`;
   if (!p.startsWith('pfx/drive_c/') && !p.startsWith('files/')) return `${goQuote(p)} is not under pfx/drive_c/ or files/`;
+  if (installs && underFiles(p)) return `${goQuote(p)} is part of the setup, not what it installed`;
   return '';
+}
+
+function appCheckWorkdir(p, installs) {
+  if (p === '') return '';
+  if (installs && underFiles(p)) return `${goQuote(p)} is part of the setup, not what it installed`;
+  return appCheckRel(p, 40);
 }
 
 function appCheckArgs(args) {
@@ -3147,9 +3171,16 @@ function appCheckFiles(source, files, installer) {
     case 'exe':
       if (files.length !== 1 || exes !== 1) return 'an .exe source is one .exe';
       break;
-    case 'zip':
-      if (files.length !== 1 || !isZip(files[0].path)) return 'a zip source is one .zip';
+    case 'archive':
+    case 'installer-archive': {
+      if (files.length !== 1) return 'an archive source is one archive';
+      const name = files[0].path;
+      if (name.includes('/')) return `the archive ${goQuote(name)} is in a folder`;
+      if (isMultiPart(name)) return APP_MULTI_PART;
+      if (!isArchive(name)) return `${goQuote(name)} is not a .zip, .7z, .rar or .iso`;
+      if (source === 'installer-archive' && name.toLowerCase() === 'setup') return `the archive may not be named ${goQuote(name)}`;
       break;
+    }
     case 'folder':
       if (exes === 0) return 'the folder holds no .exe';
       break;
@@ -3159,9 +3190,29 @@ function appCheckFiles(source, files, installer) {
   return installer !== '' ? 'only an installer source names an installer' : '';
 }
 
-function appDefaultInstaller(files) {
-  const top = files.filter((f) => !f.path.includes('/') && isInstaller(f.path));
-  return top.length === 1 ? top[0].path : '';
+// appRankInstallers is userapps.RankInstallers: shallowest first, then
+// setup, install, any other, autorun and launcher last, then the most
+// -N.bin parts beside it, then the largest, then the path's bytes.
+function appRankInstallers(source, files) {
+  const parts = new Map();
+  for (const f of files) {
+    const m = /^(.+)-\d+\.bin$/.exec(pathBase(f.path).toLowerCase());
+    if (m) parts.set(pathDir(f.path) + '\0' + m[1], (parts.get(pathDir(f.path) + '\0' + m[1]) || 0) + 1);
+  }
+  const list = [];
+  for (const f of files) {
+    if (!isInstaller(f.path) || appCheckInstaller(f.path)) continue;
+    const depth = f.path.split('/').length;
+    if (source === 'installer-archive' && (!f.path.startsWith('setup/') || depth > APP_MAX_SETUP_DEPTH)) continue;
+    const b = pathBase(f.path).toLowerCase();
+    const stem = b.slice(0, b.lastIndexOf('.'));
+    const cls = b.startsWith('setup') ? 0 : b.startsWith('install') ? 1 : b.startsWith('autorun') || b.startsWith('launcher') ? 3 : 2;
+    list.push({ path: f.path, depth, cls, parts: parts.get(pathDir(f.path) + '\0' + stem) || 0, size: f.size });
+  }
+  list.sort((a, b) => a.depth - b.depth || a.cls - b.cls || b.parts - a.parts || b.size - a.size || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  let out = list.slice(0, APP_MAX_INSTALLERS).map((r) => r.path);
+  while (out.length && utf8Len(JSON.stringify(out)) > APP_MAX_INSTALLERS_BYTES) out = out.slice(0, -1);
+  return out;
 }
 
 // normalizeDisk is gamedrive.Normalize.
@@ -3216,7 +3267,14 @@ function appStep(e, kind, id) {
       const total = Math.max(asNum(job.total), 2 * asNum(x.bytes));
       const done = Math.min(total, asNum(job.bytes) + Math.ceil(total / APP_UNPACK_STEPS));
       x.job = { kind: 'unpack', bytes: done, total };
-      if (done >= total) {
+      if (done >= total && x.source === 'installer-archive') {
+        // An installer's archive: ready to install, nothing scanned.
+        x.state = 'ready';
+        x.job = null;
+        x.used = 2 * asNum(x.bytes);
+        x.installers = [APP_SETUP_INSTALLER];
+        x.installer = APP_SETUP_INSTALLER;
+      } else if (done >= total) {
         x.state = 'ready';
         x.job = { kind: 'scan' };
         appLater(e, 'scan', id, APP_TICK);
@@ -3228,7 +3286,7 @@ function appStep(e, kind, id) {
     case 'scan': {
       if (job.kind !== 'scan') return;
       x.job = null;
-      if (x.source === 'installer') {
+      if (appInstalls(asStr(x.source))) {
         const cands = appInstalledCandidates(x);
         x.candidates = cands;
         x.used = 3 * asNum(x.bytes);
@@ -3243,7 +3301,7 @@ function appStep(e, kind, id) {
       }
       const cands = appPortableCandidates(x);
       x.candidates = cands;
-      x.used = (x.source === 'zip' ? 2 : 1) * asNum(x.bytes);
+      x.used = (x.source === 'archive' ? 2 : 1) * asNum(x.bytes);
       x.error = '';
       if (!cands.length) x.error = 'nothing-found';
       else if (x.target === '') appAutoPick(x, cands, false);
@@ -3295,7 +3353,9 @@ function appAutoPick(x, cands, installed) {
   }
 }
 
-const APP_EXCLUDED = ['unins', 'uninstall', 'vcredist', 'vc_redist', 'dxsetup', 'dotnet', 'ue4prereqsetup'];
+const APP_EXCLUDED = ['unins', 'uninstall', 'vcredist', 'vc_redist', 'dxsetup', 'dotnet', 'ue4prereqsetup',
+  'dxwebsetup', 'directx', 'oalinst', 'physx', 'ueprereqsetup', 'windowsdesktop-runtime', 'ndp4',
+  'easyanticheat', 'beservice', 'crashreportclient', 'crashpad_handler'];
 const appExcluded = (p) => {
   const b = pathBase(p).toLowerCase();
   return APP_EXCLUDED.some((pre) => b.startsWith(pre)) || b.includes('crashhandler');
@@ -3304,7 +3364,7 @@ const appCandidate = (target, label, from) => ({ target, workdir: pathDir(target
 
 function appPortableCandidates(x) {
   const files = asList(x.files).map(asObj);
-  if (x.source === 'zip' && files.length === 1) {
+  if (x.source === 'archive' && files.length === 1) {
     const p = asStr(files[0].path);
     const dir = p.slice(0, p.length - pathExt(p).length);
     return [appCandidate(`files/${dir}/${dir}.exe`, dir, 'files')];
@@ -3327,7 +3387,7 @@ const APPS = [
     return { ...appsAnswer(this), local: true };
   }],
   ['POST', '/apps', AUTHED, function (r) {
-    const b = readJSON(r.body, { name: 'string', source: 'string', disk: 'string', files: 'files', installer: 'string' });
+    const b = readJSON(r.body, { name: 'string', source: 'string', disk: 'string', files_disk: 'string', files: 'files', installer: 'string' });
     if (b.error) return fail(400, b.error);
     const v = b.v;
     const name = goTrim(asStr(v.name));
@@ -3336,15 +3396,26 @@ const APPS = [
     const source = asStr(v.source);
     const files = (v.files || []).map((f) => ({ path: f.path, size: f.size }));
     let inst = asStr(v.installer);
-    if (source === 'installer' && inst === '') {
-      inst = appDefaultInstaller(files);
-      if (!inst) return fail(400, 'say which file is the installer');
+    let installers = [];
+    if (source === 'installer') {
+      installers = appRankInstallers(source, files);
+      if (inst !== '' && !installers.includes(inst)) return fail(400, appCheckFiles(source, files, inst) || `${goQuote(inst)} is not an installer VaporOS can run`);
+      if (!installers.length) return fail(400, 'no installer: none of the files is an .exe or .msi VaporOS can run');
+      if (inst === '') inst = installers[0];
     }
     const err = appCheckFiles(source, files, inst);
     if (err) return fail(400, err);
     const disk = normalizeDisk(asStr(v.disk));
     const place = disk ? findPlace(this, disk) : null;
     if (!place) return fail(400, `${goQuote(asStr(v.disk))} is no drive apps can go on`);
+    let filesDisk = disk;
+    let filesPlace = place;
+    if (asStr(v.files_disk) !== '') {
+      filesDisk = normalizeDisk(asStr(v.files_disk));
+      if (filesDisk !== disk && !appInstalls(source)) return fail(400, "only an installer's files may be kept on another drive");
+      filesPlace = filesDisk ? findPlace(this, filesDisk) : null;
+      if (!filesPlace) return fail(400, `${goQuote(asStr(v.files_disk))} is no drive apps can go on`);
+    }
     const doc = this.doc('apps');
     const total = files.reduce((n, f) => n + f.size, 0);
     let receiving = 0;
@@ -3352,24 +3423,27 @@ const APPS = [
     for (const x of appList(doc)) {
       if (x.state !== 'receiving') continue;
       receiving++;
-      if (x.disk === disk) lack += Math.max(asNum(x.bytes) - asNum(x.received), 0);
+      if (appFilesDisk(x) === filesDisk) lack += Math.max(asNum(x.bytes) - asNum(x.received), 0);
     }
     if (receiving >= Math.max(asNum(asObj(doc.limits).receiving), 1)) return appRefuse(409, 'too-many');
     if (doc.proton !== true) return appRefuse(409, 'no-proton');
-    if (place.ok !== true) return appRefuse(409, 'drive');
-    const need = total + lack;
-    if (need > asNum(place.free)) return jsonAnswer(507, { code: 'no-space', need, free: asNum(place.free) });
+    if (place.ok !== true) return jsonAnswer(409, { reason: 'drive', disk });
+    if (filesPlace.ok !== true) return jsonAnswer(409, { reason: 'drive', disk: filesDisk });
+    const need = (appUnpacks(source) ? 2 * total : total) + lack;
+    const free = asNum(filesPlace.free);
+    if (need > free) return jsonAnswer(507, { code: 'no-space', need, free, disk: filesDisk });
     let id = '';
     for (let n = 1; id === '' || findApp(this, id) || this.w.appsGone[id]; n++) id = appFakeID(n);
     const x = {
       id, key: id, name, kind: 'windows', source, disk, drive: { label: asStr(place.label), connected: true },
-      state: 'receiving', phase: source === 'installer' ? 'install' : 'play', error: '',
+      files_disk: filesDisk, files_drive: { label: asStr(filesPlace.label), connected: true },
+      state: 'receiving', phase: appInstalls(source) ? 'install' : 'play', error: '',
       files: files.map((f) => ({ path: f.path, size: f.size, received: 0 })), bytes: total, received: 0,
-      installer: source === 'installer' ? inst : '', target: '', workdir: '', args: [], candidates: [], used: 0,
+      installer: inst, installers, target: '', workdir: '', args: [], candidates: [], used: 0,
       steam: { status: 'pending' }, running: false, job: null,
     };
     doc.apps = [...asList(doc.apps), x];
-    place.free = Math.max(asNum(place.free) - total, 0);
+    filesPlace.free = Math.max(asNum(filesPlace.free) - total, 0);
     appsChanged(this);
     return jsonAnswer(201, x);
   }],
@@ -3400,7 +3474,7 @@ const APPS = [
     if (offset !== got) return jsonAnswer(409, { received: got });
     if (offset + len > size) return fail(400, "these bytes go past the file's size");
     if (len === 0) return { received: got };
-    if (asObj(x.drive).connected !== true) return appRefuse(409, 'drive-not-connected');
+    if (asObj(appFilesDrive(x)).connected !== true) return appRefuse(409, 'drive-not-connected');
     file.received = got + len;
     x.received = asNum(x.received) + len;
     appsChanged(this);
@@ -3416,11 +3490,11 @@ const APPS = [
     x.state = 'ready';
     x.error = '';
     if (asNum(x.used) === 0) x.used = x.bytes; // the uploads' bytes until a scan counts them all
-    if (x.source === 'zip') {
+    if (appUnpacks(asStr(x.source))) {
       x.state = 'unpacking';
       x.job = { kind: 'unpack' };
       appLater(this, 'unpack', id, APP_TICK);
-    } else if (x.source === 'exe' || x.source === 'folder') {
+    } else if (!appInstalls(asStr(x.source))) {
       x.job = { kind: 'scan' };
       appLater(this, 'scan', id, APP_TICK);
     }
@@ -3428,7 +3502,7 @@ const APPS = [
     return x;
   }],
   ['PUT', '/apps/{id}', AUTHED, function (r) {
-    const b = readJSON(r.body, { name: 'string', target: 'string', workdir: 'string', args: 'strings', phase: 'string' });
+    const b = readJSON(r.body, { name: 'string', target: 'string', workdir: 'string', args: 'strings', phase: 'string', installer: 'string' });
     if (b.error) return fail(400, b.error);
     const v = b.v;
     const x = findApp(this, r.params.id);
@@ -3441,7 +3515,14 @@ const APPS = [
       if (bad) return fail(400, 'name: ' + bad);
       y.name = name;
     }
-    if ((v.target !== undefined || v.workdir !== undefined || v.args !== undefined) && x.state !== 'ready') return appRefuse(409, 'not-ready');
+    const installs = appInstalls(asStr(x.source));
+    if (v.installer !== undefined && !installs) return fail(400, `installer: ${asStr(x.name)} has no installer`);
+    if (v.phase === 'install' && !installs) return fail(400, 'phase: only an installer runs again');
+    if ((v.target !== undefined || v.workdir !== undefined || v.args !== undefined || v.installer !== undefined || v.phase !== undefined) && x.state !== 'ready') return appRefuse(409, 'not-ready');
+    if (v.installer !== undefined) {
+      if (!asList(x.installers).includes(v.installer)) return fail(400, `installer: ${goQuote(v.installer)} is none of its installers`);
+      y.installer = v.installer;
+    }
     if (v.target !== undefined) {
       const t = v.target;
       const cand = asList(x.candidates).map(asObj).find((c) => asStr(c.target) === t);
@@ -3454,7 +3535,7 @@ const APPS = [
         y.error = '';
         if (v.args === undefined) y.args = clone(cand.args);
       } else {
-        const err = appCheckTarget(t);
+        const err = appCheckTarget(t, installs);
         if (err) return fail(400, 'target: ' + err);
         y.target = t;
         y.workdir = pathDir(t);
@@ -3463,7 +3544,7 @@ const APPS = [
       }
     }
     if (v.workdir !== undefined) {
-      const err = v.workdir === '' ? '' : appCheckRel(v.workdir, 40);
+      const err = appCheckWorkdir(v.workdir, installs);
       if (err) return fail(400, 'workdir: ' + err);
       y.workdir = v.workdir;
     }
@@ -3474,7 +3555,7 @@ const APPS = [
     }
     if (v.phase !== undefined) {
       if (v.phase === 'install') {
-        if (x.source !== 'installer') return fail(400, 'phase: only an installer runs again');
+        if (!installs) return fail(400, 'phase: only an installer runs again');
         y.phase = 'install';
         y.error = '';
       } else if (v.phase === 'play') {
@@ -3495,11 +3576,11 @@ const APPS = [
     if (appBusy(x)) return appRefuse(409, 'busy');
     let cands = asList(x.candidates);
     if (!cands.length) {
-      if (x.source !== 'installer') cands = appPortableCandidates(x);
+      if (!appInstalls(asStr(x.source))) cands = appPortableCandidates(x);
       else if (x.phase === 'play') cands = appInstalledCandidates(x);
     }
     x.candidates = cands;
-    if (x.target === '' && x.phase === 'play') appAutoPick(x, cands, x.source === 'installer');
+    if (x.target === '' && x.phase === 'play') appAutoPick(x, cands, appInstalls(asStr(x.source)));
     x.error = cands.length ? '' : 'nothing-found';
     appsChanged(this);
     return x;
@@ -3535,7 +3616,7 @@ const APPS = [
     if (appBusy(x)) return appRefuse(409, 'busy');
     const doc = this.doc('apps');
     doc.apps = asList(doc.apps).filter((y) => asStr(asObj(y).id) !== id);
-    const p = findPlace(this, asStr(x.disk));
+    const p = findPlace(this, appFilesDisk(x));
     if (p) p.free = asNum(p.free) + Math.max(asNum(x.used), asNum(x.received));
     this.w.appsGone[id] = true;
     appsChanged(this);

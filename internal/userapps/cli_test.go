@@ -77,8 +77,12 @@ func TestCLIUsage(t *testing.T) {
 		{"scan", "--root", root + "/"},
 		{"scan", "--root", root, "extra"},
 		{"scan", "--root", filepath.Join(filepath.Dir(root), "ab2cd3ef4gh")},
-		{"unpack", "--root", root, "--zip", "other.zip"},
-		{"unpack", "--root", root},
+		{"unpack", "--files-root", root, "--archive=other.zip"},
+		{"unpack", "--files-root", root, "--archive", "game.zip"},
+		{"unpack", "--files-root", root},
+		{"unpack", "--root", root, "--archive=game.zip"},
+		{"installers", "--files-root", root},
+		{"bsdtar", "x"},
 		{"purge", "--dir", root},
 		{"purge", "--dir", "/tmp/.trash-az7tq2rkxva-1"},
 	} {
@@ -95,7 +99,8 @@ func TestCLIUsage(t *testing.T) {
 func TestCLIDriveJudged(t *testing.T) {
 	b := newCLIBox(t)
 	a := &App{ID: "ae2cd3ef4gh", Key: "ae2cd3ef4gh", Name: "On SATA", Kind: KindWindows, Source: SourceExe,
-		Disk: filepath.Join(gamedrive.MntBase, "SATA1TB"), UUID: testUUID, Files: []File{{"game.exe", 2}},
+		Disk: filepath.Join(gamedrive.MntBase, "SATA1TB"), UUID: testUUID,
+		FilesDisk: filepath.Join(gamedrive.MntBase, "SATA1TB"), FilesUUID: testUUID, Files: []File{{"game.exe", 2}},
 		State: StateReady, Phase: PhasePlay, Created: "2026-12-03T11:00:00Z"}
 	root := b.add(a)
 	if code, out, _ := b.run("scan", "--root", root); code != 0 || !strings.HasPrefix(out, `{"candidates":`) {
@@ -110,5 +115,30 @@ func TestCLIDriveJudged(t *testing.T) {
 	cliMust(t, os.Remove(filepath.Join(root, gamedrive.Marker)))
 	if code, out, _ := b.run("scan", "--root", root); code != 1 || out != `{"refused":"files-missing"}`+"\n" {
 		t.Errorf("no marker: exit %d, %q", code, out)
+	}
+}
+
+// A drive that goes during the unpack is the drive's refusal, whatever
+// the unpack's own: the app waits for it instead of failing.
+func TestCLIDriveGoneDuringUnpack(t *testing.T) {
+	b := newCLIBox(t)
+	disk := filepath.Join(gamedrive.MntBase, "SATA1TB")
+	a := &App{ID: "ae2cd3ef4gh", Key: "ae2cd3ef4gh", Name: "On SATA", Kind: KindWindows, Source: SourceArchive,
+		Disk: disk, UUID: testUUID, FilesDisk: disk, FilesUUID: testUUID, Files: []File{{"game.zip", 4}},
+		State: StateUnpacking, Phase: PhasePlay, Created: "2026-12-03T11:00:00Z"}
+	root := b.add(a)
+	cliWrite(t, filepath.Join(root, "files", "game.zip"), []byte("junk"))
+	if code, out, _ := b.run("unpack", "--files-root", root, "--archive=game.zip"); code != 1 || out != `{"refused":"bad-archive"}`+"\n" {
+		t.Fatalf("connected: exit %d, %q", code, out)
+	}
+	all, calls := b.ms, 0
+	cliMounts = func() ([]gamedrive.Mount, error) {
+		if calls++; calls > 1 {
+			return all[:1], nil
+		}
+		return all, nil
+	}
+	if code, out, _ := b.run("unpack", "--files-root", root, "--archive=game.zip"); code != 1 || out != `{"refused":"drive-not-connected"}`+"\n" {
+		t.Errorf("unplugged during it: exit %d, %q", code, out)
 	}
 }

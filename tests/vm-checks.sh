@@ -802,9 +802,48 @@ check_coolercontrol() {
 # image has no zip tool.
 APP_ZIP=UEsDBBQAAAAAAAAAIVgtntVyQAAAAEAAAAAIAAAAR2FtZS5leGVNWgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUEsBAhQDFAAAAAAAAAAhWC2e1XJAAAAAQAAAAAgAAAAAAAAAAAAAAKSBAAAAAEdhbWUuZXhlUEsFBgAAAAABAAEANgAAAGYAAAAAAA==
 
+# apps_archive NAME FILE CSRF JAR: adds FILE as an archive app on the system
+# drive, uploads it in one chunk, finishes it and waits for its unpack and
+# scan, leaving app_id, app_state, app_error and app_target (the document
+# holds this app only).
+apps_archive() {
+    local name=$1 file=$2 csrf=$3 jar=$4 code i
+    app_id="" app_state="" app_error="" app_target=""
+    code=$(http POST /apps -b "$jar" -H "X-VOS-CSRF: $csrf" -H 'Content-Type: application/json' \
+        -d "{\"name\":$(json_quote "$name"),\"source\":\"archive\",\"disk\":\"/var\",\"files\":[{\"path\":$(json_quote "${file##*/}"),\"size\":$(stat -c %s "$file")}]}")
+    app_id=$(json_str id <"$tmp/body")
+    if [[ $code != 201 || -z $app_id ]]; then
+        app_state="POST /apps -> $code $(<"$tmp/body")"
+        return
+    fi
+    http PUT "/apps/$app_id/files/0?offset=0" -b "$jar" -H "X-VOS-CSRF: $csrf" \
+        -H 'Content-Type: application/octet-stream' --data-binary "@$file" >/dev/null
+    http POST "/apps/$app_id/finish" -b "$jar" -H "X-VOS-CSRF: $csrf" >/dev/null
+    for i in $(seq 60); do
+        http GET /apps -b "$jar" >/dev/null
+        app_state=$(json_str state <"$tmp/body")
+        app_error=$(json_str error <"$tmp/body")
+        app_target=$(json_str target <"$tmp/body")
+        [[ $app_state == failed || $app_state == ready && -n $app_target ]] && break
+        sleep 1
+    done
+}
+
+# apps_gone ID CSRF JAR: removes the app and waits for its folder to go.
+apps_gone() {
+    local id=$1 csrf=$2 jar=$3 i root=/var/home/vapor/.local/share/vaporos/apps/$1
+    http DELETE "/apps/$id" -b "$jar" -H "X-VOS-CSRF: $csrf" >/dev/null
+    for i in $(seq 30); do
+        [[ -e $root ]] || compgen -G "${root%/*}/.trash-$id-*" >/dev/null || return 0
+        sleep 1
+    done
+    return 1
+}
+
 # Apps (docs/CONTRACTS.md "Apps"), end to end through the API: a zip app is
 # added, uploaded in one chunk, unpacked and scanned as vapor, listed in
-# steam.json with Apps complete, then removed with its folder. Needs
+# steam.json with Apps complete, then removed with its folder; a 7z goes
+# through the sandboxed bsdtar, and mtree text named .7z is refused. Needs
 # CachyOS Proton (the core extensions) mounted.
 check_apps() {
     local password=$1 code csrf id key state target i root jar=$tmp/apps-cookies zip=$tmp/vmcheck.zip
@@ -819,7 +858,7 @@ check_apps() {
     base64 -d <<<"$APP_ZIP" >"$zip"
 
     code=$(http POST /apps -b "$jar" -H "X-VOS-CSRF: $csrf" -H 'Content-Type: application/json' \
-        -d "{\"name\":\"VM check\",\"source\":\"zip\",\"disk\":\"/var\",\"files\":[{\"path\":\"vmcheck.zip\",\"size\":$(stat -c %s "$zip")}]}")
+        -d "{\"name\":\"VM check\",\"source\":\"archive\",\"disk\":\"/var\",\"files\":[{\"path\":\"vmcheck.zip\",\"size\":$(stat -c %s "$zip")}]}")
     id=$(json_str id <"$tmp/body")
     key=$(json_str key <"$tmp/body")
     if [[ $code == 201 && -n $id && $key == "$id" ]]; then
@@ -874,16 +913,71 @@ check_apps() {
     code=$(http DELETE "/apps/$id" -b "$jar" -H "X-VOS-CSRF: $csrf")
     if [[ $code == 200 ]]; then ok apps-remove "DELETE /apps/$id -> 200"; else bad apps-remove "DELETE /apps/$id -> $code $(<"$tmp/body")"; fi
     for i in $(seq 30); do
-        [[ -e $root ]] || compgen -G "$root/../.trash-$id-*" >/dev/null || break
+        [[ -e $root ]] || compgen -G "${root%/*}/.trash-$id-*" >/dev/null || break
         sleep 1
     done
-    if [[ -e $root ]] || compgen -G "$root/../.trash-$id-*" >/dev/null; then
+    if [[ -e $root ]] || compgen -G "${root%/*}/.trash-$id-*" >/dev/null; then
         bad apps-purge "$root or its trash is still there"
     elif tr -d ' \t\r\n' <"$steam" 2>/dev/null | grep -q "\"key\":\"$key\""; then
         bad apps-purge "$steam still lists apps/$key"
     else
         ok apps-purge "its folder is gone and steam.json no longer lists it"
     fi
+
+    # A .7z, through `vos apps bsdtar` (libarchive under Landlock).
+    mkdir -p "$tmp/vm7z"
+    printf 'MZ' >"$tmp/vm7z/Game.exe"
+    if ! bsdtar --format 7zip -cf "$tmp/vm7z.7z" -C "$tmp/vm7z" Game.exe 2>"$tmp/err"; then
+        bad apps-7z "bsdtar cannot write a 7z: $(head -c 300 "$tmp/err")"
+    else
+        apps_archive "VM check 7z" "$tmp/vm7z.7z" "$csrf" "$jar"
+        if [[ $app_state == ready && $app_target == files/vm7z/Game.exe ]]; then
+            ok apps-7z "a 7z unpacked through bsdtar: it starts $app_target"
+        else
+            bad apps-7z "state '$app_state', error '$app_error', target '$app_target'"
+        fi
+        [[ -z $app_id ]] || apps_gone "$app_id" "$csrf" "$jar" || bad apps-7z "its folder is still there"
+    fi
+
+    # mtree text would have libarchive read other files: refused before bsdtar.
+    printf '#mtree\n./x type=file contents=/etc/hostname\n' >"$tmp/vmmtree.7z"
+    apps_archive "VM check mtree" "$tmp/vmmtree.7z" "$csrf" "$jar"
+    if [[ $app_state == failed && $app_error == bad-archive ]]; then
+        ok apps-mtree "mtree text named .7z is bad-archive"
+    else
+        bad apps-mtree "state '$app_state', error '$app_error'"
+    fi
+    [[ -z $app_id ]] || apps_gone "$app_id" "$csrf" "$jar" || bad apps-mtree "its folder is still there"
+
+    if journalctl -b -u vosd.service -o cat --no-pager 2>/dev/null | grep -q 'Landlock is not available'; then
+        bad apps-landlock "the kernel has no Landlock, so bsdtar never ran"
+    else
+        ok apps-landlock "bsdtar ran under Landlock"
+    fi
+
+    # The re-exec's bsdtar runs with no_new_privs and a seccomp filter (no
+    # Unix sockets, which Landlock lets through): it waits on an empty FIFO
+    # while its status is read.
+    local fifo=$tmp/vmbsdtar.fifo pid status runner
+    rm -f "$fifo" && mkfifo -m 0644 "$fifo"
+    exec 7<>"$fifo"
+    runuser -u vapor -- /usr/bin/vos apps bsdtar 3<"$fifo" >/dev/null 2>&1 &
+    runner=$!
+    for i in $(seq 50); do
+        pid=$(pgrep -u vapor -x bsdtar | head -n1)
+        [[ -n $pid ]] && break
+        sleep 0.1
+    done
+    status=$(cat "/proc/$pid/status" 2>/dev/null)
+    if [[ -n $pid ]] && grep -q '^NoNewPrivs:[[:space:]]*1$' <<<"$status" && grep -q '^Seccomp:[[:space:]]*2$' <<<"$status"; then
+        ok apps-seccomp "bsdtar runs with no_new_privs and a seccomp filter"
+    else
+        bad apps-seccomp "bsdtar ${pid:-never started}: $(grep -E '^(NoNewPrivs|Seccomp):' <<<"$status" | tr '\n' ' ')"
+    fi
+    [[ -z $pid ]] || kill "$pid" 2>/dev/null
+    exec 7<&-
+    wait "$runner" 2>/dev/null
+    rm -f "$fifo"
 }
 
 # Sourced rather than run: define the checks and stop here.

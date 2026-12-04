@@ -6,7 +6,8 @@
 // the card's name. Uploads run from this tab: 16 MiB
 // slices PUT at the offset the box has, resumed after a drop or a reload by
 // choosing the same files again. The words are apps-words.js's; the add
-// sheet is apps-add.js, the program sheet and rename apps-edit.js.
+// sheet is apps-add.js, the program sheet, the installer sheet and rename
+// apps-edit.js.
 
 import { api, errorText, signedInBefore } from '../core/api.js';
 import { announce } from '../core/announce.js';
@@ -122,11 +123,13 @@ function card(x) {
   li.toggleAttribute('data-running', !!x.running);
   put(part(li, 'name'), x.name);
   part(li, 'chip').hidden = !L.fault;
-  put(part(li, 'meta'), [W.SOURCES[x.source] || '', L.plain, W.driveLabel(x)].filter(Boolean).join(' · '));
+  put(part(li, 'meta'), [W.SOURCES[x.source] || '', L.plain, W.driveText(x)].filter(Boolean).join(' · '));
   rail(li, x);
   bar(li, x, L);
   put(part(li, 'line'), L.line);
   part(li, 'line').hidden = !L.line;
+  put(part(li, 'hint'), L.hint);
+  part(li, 'hint').hidden = !L.hint;
   part(li, 'pending').hidden = !L.pending;
   actions(li, x, up);
   facts(li, x);
@@ -172,10 +175,12 @@ function actions(li, x, up) {
   const receiving = x.state === 'receiving';
   const uploading = receiving && !!up && up.active;
   const resend = receiving && !uploading && !!up && !!up.files && up.files.size > 0 && !complete(x);
-  const again = x.source === 'installer' && x.state === 'ready' && x.phase === 'play' && !x.running && W.reachable(x);
+  const again = W.canReinstall(x);
   // While a job or its tile runs, the box refuses a change (busy, running).
   const still = !!x.job || !!x.running;
-  const sig = [W.canStart(x, doc), uploading, resend, receiving && !complete(x), x.source, W.canPick(x), !!x.target, again, st === 'deleted', x.state, x.name, still];
+  const many = (x.installers || []).length > 1;
+  const change = many && W.installs(x) && x.state === 'ready' && x.phase === 'install' && !still;
+  const sig = [W.canStart(x, doc), uploading, resend, receiving && !complete(x), x.source, W.canPick(x), !!x.target, again, change, many, st === 'deleted', x.state, x.name, still];
   const box = part(li, 'actions');
   if (changed(li, 'actions', sig)) {
     const had = box.contains(document.activeElement) ? document.activeElement.dataset.act : '';
@@ -189,11 +194,12 @@ function actions(li, x, up) {
     if (uploading) kids.push(button('pause', 'ghost', 'Pause', ` the upload${of}`, () => pause(x.id)));
     if (resend) kids.push(button('go-on', 'primary', 'Go on', ` with the upload${of}`, () => send(x.id)));
     if (receiving && !uploading && !complete(x)) {
-      kids.push(button('choose', resend ? 'ghost' : 'primary', x.source === 'folder' ? 'Choose the folder' : x.files.length > 1 ? 'Choose the files' : 'Choose the file', of, () => repick(x.id)));
+      kids.push(button('choose', resend ? 'ghost' : 'primary', W.inFolder(x) ? 'Choose the folder' : x.files.length > 1 ? 'Choose the files' : 'Choose the file', of, () => repick(x.id)));
     }
     if (W.canPick(x)) kids.push(button('pick', x.target ? 'ghost' : 'primary', x.target ? 'Change program' : 'Choose program', ` for ${x.name}`, (b) => pick(x.id, b)));
     if (st === 'deleted') kids.push(button('readd', 'ghost', 'Add to Steam again', ` for ${x.name}`, (b) => readd(x.id, b)));
-    if (again) kids.push(button('again', 'ghost', 'Run installer again', ` for ${x.name}`, (b) => reinstall(x.id, b)));
+    if (change) kids.push(button('installer', 'ghost', 'Change installer', ` for ${x.name}`, (b) => chooseInstaller(x.id, b, false)));
+    if (again) kids.push(button('again', 'ghost', 'Run installer again', ` for ${x.name}`, (b) => (many ? chooseInstaller(x.id, b, true) : reinstall(x.id, b))));
     if (x.state !== 'failed' && !still) kids.push(button('rename', 'ghost', 'Rename', ` ${x.name}`, (b) => rename(x.id, b)));
     if (!still) kids.push(button('remove', 'ghost', 'Remove', ` ${x.name}`, (b) => remove(x.id, b)));
     box.replaceChildren(...kids);
@@ -232,17 +238,28 @@ async function readd(id, btn) {
   refocus(id, btn, 'readd');
 }
 
+const reinstalled = (id) => notify(`The installer runs the next time you start ${find(id)?.name || 'it'} in Steam.`, { kind: 'ok' });
+
 async function reinstall(id, btn) {
   await busy(btn, async () => {
     merge(await api('PUT', `/apps/${enc(id)}`, { phase: 'install' }));
-    notify(`The installer runs the next time you start ${find(id)?.name || 'it'} in Steam.`, { kind: 'ok' });
+    reinstalled(id);
   }, fail);
   refocus(id, btn, 'again');
 }
 
+// chooseInstaller opens the installer sheet: to change it, or (again) to
+// choose which one runs again.
+async function chooseInstaller(id, btn, again) {
+  const x = find(id);
+  if (!x) return;
+  await (await editor()).installer(x, { invoker: btn, merge, again, done: () => reinstalled(id) });
+  refocus(id, btn, 'installer');
+}
+
 async function remove(id, btn) {
   const x = find(id);
-  if (!x || !(await confirm('app-remove', W.removeVars(x)))) return;
+  if (!x || !(await confirm(W.removeId(x), W.removeVars(x)))) return;
   await busy(btn, async () => {
     const up = ups.get(id);
     if (up && up.ctrl) up.ctrl.abort();
@@ -303,13 +320,15 @@ function added(x, byPath) {
 
 const relPath = (f) => f.webkitRelativePath || f.name;
 
-// repick asks for the files again and keeps those that match by path and
-// size (by name and size when the path differs).
+// repick asks for the files again (their folder when they were in one) and
+// keeps those that match by path and size: the path as picked, then less
+// its top folder (an installer's, left out when it was added), then by
+// name and size.
 function repick(id) {
   const x = find(id);
   if (!x) return;
   repickFor = id;
-  const input = byId(x.source === 'folder' ? 'apps-repick-dir' : 'apps-repick');
+  const input = byId(W.inFolder(x) && 'webkitdirectory' in byId('apps-repick-dir') ? 'apps-repick-dir' : 'apps-repick');
   input.value = '';
   input.click();
 }
@@ -322,8 +341,10 @@ function repicked(e) {
   const used = new Set();
   x.files.forEach((f, n) => {
     if (f.received >= f.size) return;
-    let p = picked.find((q) => relPath(q) === f.path && q.size === f.size);
-    if (!p) p = picked.find((q) => !used.has(q) && q.name === W.base(f.path) && q.size === f.size);
+    const free = (q) => !used.has(q) && q.size === f.size;
+    let p = picked.find((q) => free(q) && relPath(q) === f.path);
+    if (!p) p = picked.find((q) => free(q) && relPath(q).split('/').slice(1).join('/') === f.path);
+    if (!p) p = picked.find((q) => free(q) && q.name === W.base(f.path));
     if (p) {
       used.add(p);
       files.set(n, p);
@@ -471,11 +492,12 @@ async function finish(id) {
 function facts(li, x) {
   const rows = [
     ['Kind', W.SOURCES[x.source] || x.source],
-    ['Drive', W.driveLabel(x) + (x.drive && !x.drive.connected ? " (not connected)" : '')],
+    ['Drive', W.driveLabel(x) + (x.drive && !x.drive.connected ? ' (not connected)' : '')],
+    ['Installer on', W.split(x) ? W.filesLabel(x) + (x.files_drive && !x.files_drive.connected ? ' (not connected)' : '') : ''],
     ['On the drive', bytes(Number(x.used) || Number(x.received) || 0)],
     ['Program', x.target, true],
     ['Arguments', W.formatArgs(x.args), true],
-    ['Installer', x.source === 'installer' ? x.installer : '', true],
+    ['Installer', W.installs(x) ? x.installer : '', true],
   ].filter((r) => r[1]);
   const files = (x.files || []).slice(0, 12).map((f) => [f.path, f.received < f.size ? W.of(f.received, f.size) : bytes(f.size)]);
   const more = Math.max(0, (x.files || []).length - files.length);

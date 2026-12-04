@@ -14,6 +14,11 @@
             "label": "",
             "connected": true
           },
+          "files_disk": "/var",
+          "files_drive": {
+            "label": "",
+            "connected": true
+          },
           "state": "ready",
           "phase": "play",
           "error": "",
@@ -32,6 +37,9 @@
           "bytes": 1022861896,
           "received": 1022861896,
           "installer": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe",
+          "installers": [
+            "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe"
+          ],
           "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe",
           "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
           "args": [],
@@ -70,6 +78,11 @@
             "label": "Games",
             "connected": true
           },
+          "files_disk": "/var/mnt/Games",
+          "files_drive": {
+            "label": "Games",
+            "connected": true
+          },
           "state": "receiving",
           "phase": "install",
           "error": "",
@@ -93,6 +106,9 @@
           "bytes": 8589450320,
           "received": 5906144336,
           "installer": "setup_the_witcher_3_wild_hunt_game_of_the_year_edition_4.04_(64bit)_(61262).exe",
+          "installers": [
+            "setup_the_witcher_3_wild_hunt_game_of_the_year_edition_4.04_(64bit)_(61262).exe"
+          ],
           "target": "",
           "workdir": "",
           "args": [],
@@ -109,9 +125,14 @@
           "key": "ad2pe6ufjx4",
           "name": "Hollow Knight",
           "kind": "windows",
-          "source": "zip",
+          "source": "archive",
           "disk": "/var",
           "drive": {
+            "label": "",
+            "connected": true
+          },
+          "files_disk": "/var",
+          "files_drive": {
             "label": "",
             "connected": true
           },
@@ -128,6 +149,7 @@
           "bytes": 2856420112,
           "received": 2856420112,
           "installer": "",
+          "installers": [],
           "target": "",
           "workdir": "",
           "args": [],

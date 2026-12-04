@@ -1,35 +1,62 @@
-// apps-words.js: what System › Apps and its row on System say, and the rules
-// the page checks before it sends (docs/CONTRACTS.md "Apps": names, files,
-// the installer, arguments). Pure, so jstest runs it. The document is GET
-// /apps; the words follow design/voice.md, and the only chip is the fault's.
+// apps-words.js: what System › Apps and its row on System say (docs/CONTRACTS.md
+// "Apps"). Pure, so jstest runs it. The document is GET /apps; the words
+// follow design/voice.md, and the only chip is the fault's. The rules the add
+// and edit sheets check before they send are apps-files.js.
 
 import { bytes, percent, plural } from './fmt.js';
 
 const list = (v) => (Array.isArray(v) ? v : []);
-const ext = (p) => (/\.([^./]+)$/.exec(String(p)) || [])[1]?.toLowerCase() || '';
 export const base = (p) => String(p || '').split('/').pop();
-const size = (s) => new TextEncoder().encode(String(s)).length;
-const CONTROL = /\p{Cc}|\p{Cs}/u;
 
-export const LIMITS = { name: 60, nameBytes: 128, files: 4096, total: 2 ** 40, depth: 16, target: 40, args: 16, argBytes: 256 };
-
-export const SOURCES = { installer: 'Installer', exe: 'Program', zip: 'Zip', folder: 'Folder' };
-export const FROM = { 'start-menu': 'Start menu', desktop: 'Desktop', files: 'Its files', 'program-files': 'Program Files', typed: 'Typed in' };
+export const SOURCES = { installer: 'Installer', 'installer-archive': 'Installer in an archive', exe: 'Program', archive: 'Archive', folder: 'Folder' };
+export const FROM = { 'start-menu': 'Start menu', desktop: 'Desktop', files: 'Its files', 'program-files': 'Program Files', 'drive-c': 'Drive C', typed: 'Typed in' };
 export const PENDING = 'Shows in Steam once Steam restarts';
 export const FAULT = { state: 'fault', label: 'Needs attention' };
 
+// The sources (userapps' Installs, Unpacks and Portable): an installer,
+// loose or in an archive, runs in the stream first; an archive is unpacked
+// on the box. Each takes a source or an app.
+const src = (x) => (typeof x === 'string' ? x : (x && x.source) || '');
+export const installs = (x) => src(x) === 'installer' || src(x) === 'installer-archive';
+export const unpacks = (x) => src(x) === 'archive' || src(x) === 'installer-archive';
+export const portable = (x) => !installs(x);
+// inFolder: its files came as a folder, so they are chosen again as one.
+export const inFolder = (x) => x.source === 'folder' || list(x.files).some((f) => String(f.path).includes('/'));
+// split: its installer is kept on another drive than the one it installs to.
+export const split = (x) => !!(x && x.files_disk && x.files_disk !== x.disk);
+
+export const MULTI_PART = 'VaporOS takes an archive in one file. Unpack it on your computer and add the folder instead.';
+export const INSTALL_HINT = 'If the installer offers DirectX or Visual C++, untick them: Proton has them. On a FitGirl setup with 16 GB of memory or less, tick its 2 GB limit.';
+
 // ERRORS: what a failed app, or one whose last step went wrong, says.
 const ERRORS = {
-  'bad-archive': "This zip can't be unpacked. Add the game as a folder instead.",
   'no-space': 'The drive ran out of space. Free up space, then remove it and add it again.',
   'unpack-failed': "Unpacking didn't finish. Remove it and add it again.",
   'nothing-found': "VaporOS found no program in it. Choose one, or look again.",
   'scan-failed': "VaporOS couldn't look through its files. Look again.",
+  'udf-disc': "This disc image is in a format VaporOS can't read. Copy the disc's files to a folder and add that.",
+  'multi-part': MULTI_PART,
 };
 
+// errorLine is an error in words, by what was added.
+export function errorLine(x) {
+  if (x.error === 'bad-archive') {
+    if (/\.iso$/i.test((list(x.files)[0] || {}).path || '')) return "VaporOS can't read this disc image. Copy the disc's files to a folder and add that.";
+    return `This archive can't be unpacked. Unpack it on your computer and add ${x.source === 'installer-archive' ? "the installer's" : 'the'} folder instead.`;
+  }
+  if (x.error === 'no-installer') return `There's no installer in ${x.name || 'its'}'s archive. Remove it, then add it again as a game that's ready to play, or add the installer's folder.`;
+  return ERRORS[x.error] || '';
+}
+
 // drive is <drive> of the contract's sentences; driveLabel a label's word.
+// files… are the same for the drive that keeps its installer.
+const filesDriveOf = (x) => (x && x.files_drive) || (x && x.drive);
 export const drive = (x) => (x && x.drive && x.drive.label) || 'the system drive';
 export const driveLabel = (x) => (x && x.drive && x.drive.label) || 'System drive';
+export const filesDrive = (x) => (filesDriveOf(x) && filesDriveOf(x).label) || 'the system drive';
+export const filesLabel = (x) => (filesDriveOf(x) && filesDriveOf(x).label) || 'System drive';
+// driveText is the card's drive: both when its installer is kept apart.
+export const driveText = (x) => (split(x) ? `Installer on ${filesLabel(x)} · Installs to ${driveLabel(x)}` : driveLabel(x));
 
 const UNITS = ['B', 'kB', 'MB', 'GB', 'TB', 'PB'];
 const unit = (n) => {
@@ -63,9 +90,9 @@ export function program(x) {
 export function stages(x) {
   const added = x.steam && x.steam.status === 'added';
   const s = [{ key: 'upload', label: 'Upload', done: x.state !== 'receiving' }];
-  if (x.source === 'zip') s.push({ key: 'unpack', label: 'Unpack', done: x.state === 'ready' });
+  if (unpacks(x)) s.push({ key: 'unpack', label: 'Unpack', done: x.state === 'ready' });
   s.push({ key: 'steam', label: 'In Steam', done: added });
-  if (x.source === 'installer') s.push({ key: 'install', label: 'Install', done: x.phase === 'play' });
+  if (installs(x)) s.push({ key: 'install', label: 'Install', done: x.phase === 'play' });
   s.push({ key: 'play', label: 'Play', done: added && x.state === 'ready' && x.phase === 'play' && !!x.target });
   const cur = s.findIndex((t) => !t.done);
   return s.map((t, i) => ({ key: t.key, label: t.label, state: t.done ? 'done' : i === cur ? 'current' : '' }));
@@ -78,19 +105,20 @@ export function stages(x) {
 export function look(x, up = null) {
   const name = x.name || 'This app';
   const st = (x.steam && x.steam.status) || 'off';
-  const out = { plain: '', fault: false, line: '', bar: null, pending: st === 'pending', warm: false };
+  const out = { plain: '', fault: false, line: '', hint: '', bar: null, pending: st === 'pending', warm: false };
   const tile = {
     deleted: `Its tile was removed from Steam. Add it again to ${x.phase === 'install' ? 'install' : 'play'} it.`,
     off: 'Its tile shows in Steam once CachyOS Proton is back.',
   };
   if (x.state === 'failed') {
     out.fault = true;
-    out.line = ERRORS[x.error] || ERRORS['unpack-failed'];
+    out.line = errorLine(x) || ERRORS['unpack-failed'];
     return out;
   }
-  if (x.drive && x.drive.connected === false) {
+  const away = needs(x).find((d) => d && d.connected === false);
+  if (away) {
     out.plain = 'Drive not connected';
-    out.line = `${drive(x)} isn't connected. Connect it to use ${name}.`;
+    out.line = away === x.drive || !split(x) ? `${drive(x)} isn't connected. Connect it to use ${name}.` : `${filesDrive(x)}, which holds ${name}'s installer, isn't connected. Connect it to use ${name}.`;
     return out;
   }
   if (x.state === 'receiving') {
@@ -100,13 +128,15 @@ export function look(x, up = null) {
     if (up && up.error) out.line = up.error;
     else if (up && up.active) out.line = 'Keep this page open until the upload is done.';
     else if (done) out.line = 'VaporOS sets it up next.';
-    else out.line = `Choose ${x.source === 'folder' ? 'the same folder' : x.files && x.files.length > 1 ? 'the same files' : 'the same file'} to go on.`;
+    else out.line = `Choose ${inFolder(x) ? 'the same folder' : x.files && x.files.length > 1 ? 'the same files' : 'the same file'} to go on.`;
     return out;
   }
   if (x.state === 'unpacking') {
     const j = x.job || {};
     out.plain = 'Unpacking';
-    out.bar = Number(j.total) > 0 ? { value: percent((Number(j.bytes) / Number(j.total)) * 100), text: of(j.bytes, j.total) } : { value: null, text: 'Getting ready' };
+    // A total of 0: only the bytes written so far are known.
+    if (Number(j.total) > 0) out.bar = { value: percent((Number(j.bytes) / Number(j.total)) * 100), text: of(j.bytes, j.total) };
+    else out.bar = { value: null, text: Number(j.bytes) > 0 ? `${bytes(j.bytes)} so far` : 'Getting ready' };
     out.line = 'This happens on VaporOS. You can close this page.';
     return out;
   }
@@ -125,11 +155,12 @@ export function look(x, up = null) {
     if (st === 'deleted' || st === 'off') out.line = tile[st];
     else if (x.error === 'nothing-found') out.line = `The installer left nothing to start. Start ${name} in Steam to run it again.`;
     else out.line = st === 'added' ? `Start ${name} in Steam to run its installer in your stream.` : `Once its tile shows, start it in Steam to run its installer.`;
+    out.hint = INSTALL_HINT;
     return out;
   }
   if (!x.target) {
     out.plain = 'Choose a program';
-    out.line = list(x.candidates).length && !x.error ? `Choose what ${name} starts.` : ERRORS[x.error] || ERRORS['nothing-found'];
+    out.line = list(x.candidates).length && !x.error ? `Choose what ${name} starts.` : errorLine(x) || ERRORS['nothing-found'];
     return out;
   }
   out.plain = 'Ready to play';
@@ -138,11 +169,23 @@ export function look(x, up = null) {
   return out;
 }
 
-// reachable: the app's drive is connected (the box's judgement, drive.connected).
-export const reachable = (x) => !(x.drive && x.drive.connected === false);
+// needs: the drives the app's next step uses (the box's judgement,
+// connected): its installer's while it uploads or unpacks, both while the
+// installer is to run, else its own.
+function needs(x) {
+  if (x.state === 'receiving' || x.state === 'unpacking') return [filesDriveOf(x)];
+  if (installs(x) && x.phase === 'install') return [x.drive, filesDriveOf(x)];
+  return [x.drive];
+}
+
+// reachable: the drives its next step uses are connected.
+export const reachable = (x) => !needs(x).some((d) => d && d.connected === false);
 
 // canStart: the Start button, which starts the tile in the stream that runs.
 export const canStart = (x, doc) => !!(doc && doc.streaming) && reachable(x) && x.state === 'ready' && !x.running && !!x.steam && x.steam.status === 'added' && (x.phase === 'install' || !!x.target);
+
+// canReinstall: Run installer again, by the install phase's drives.
+export const canReinstall = (x) => installs(x) && x.state === 'ready' && x.phase === 'play' && !x.running && reachable({ ...x, phase: 'install' });
 
 // canPick: the program and its arguments can be chosen.
 export const canPick = (x) => reachable(x) && x.state === 'ready' && x.phase === 'play' && !x.job;
@@ -171,124 +214,10 @@ export function steamNote(doc) {
   return n === 1 ? '1 new tile shows once Steam restarts.' : `${n} new tiles show once Steam restarts.`;
 }
 
-// ---- rules the box checks too (Apps, Record and Files)
-
-export function nameError(s) {
-  const t = String(s ?? '').trim();
-  if (!t) return 'Give it a name.';
-  if (CONTROL.test(t)) return "A name can't have control characters.";
-  if ([...t].length > LIMITS.name || size(t) > LIMITS.nameBytes) return `Use at most ${LIMITS.name} characters.`;
-  return '';
-}
-
-const WINBAD = /[\\:*?"<>|]/;
-
-// pathError: '' for a path the box takes, 'deep' or 'name' otherwise.
-export function pathError(p, depth = LIMITS.depth) {
-  const s = String(p || '');
-  const parts = s.split('/');
-  if (!s || size(s) > 4096 || parts.length > depth) return 'deep';
-  for (const c of parts) {
-    if (!c || c === '.' || c === '..' || c.startsWith('.') || /[ .]$/.test(c) || WINBAD.test(c) || CONTROL.test(c) || size(c) > 255) return 'name';
-  }
-  return /\.vos-part$/i.test(parts[parts.length - 1]) ? 'name' : '';
-}
-
-// hidden: a file the page leaves out (a component that starts with a dot).
-export const hidden = (p) => String(p).split('/').some((c) => c.startsWith('.'));
-
-// installerOK: cmd's command line takes the installer's path as it is.
-export const installerOK = (p) => String(p).split('/').every((c) => /^[A-Za-z0-9 ._()+[\]~'-]{1,128}$/.test(c));
-// WINE_PART: a typed program under pfx/drive_c/windows/, which is Wine's.
-export const WINE_PART = "That's part of Wine, not the app. Choose the app's own .exe.";
-export const INSTALLER_NAME = "The installer's name can only have letters, digits, spaces and . _ ( ) + [ ] ~ ' -. Rename it and choose it again.";
-
-// plan turns the files a person picked ({path, size}, hidden ones already
-// left out) and what they said it is (installer or portable) into POST
-// /apps's source and installer, the installers to choose from, the total,
-// and the first problem in words.
-export function plan(files, kind, limit = LIMITS.files) {
-  const fs = list(files);
-  const total = fs.reduce((n, f) => n + (Number(f.size) || 0), 0);
-  const out = { source: '', installer: '', installers: [], total, error: '' };
-  const fail = (error) => ({ ...out, error });
-  if (!fs.length) return fail(kind === 'installer' ? 'Choose the installer, with its parts.' : "Choose the game: an .exe, a zip or a folder.");
-  if (fs.length > limit) return fail(`That's more than ${limit} files, which is the most VaporOS takes. Add it as a zip instead.`);
-  if (total > LIMITS.total) return fail("That's more than 1 TB.");
-  const seen = new Set();
-  for (const f of fs) {
-    const why = pathError(f.path);
-    if (why === 'deep') return fail(`${f.path} is too many folders deep. Add it as a zip instead.`);
-    if (why) return fail(`Windows can't use the name ${f.path}. Rename it and choose again.`);
-    const k = f.path.toLowerCase();
-    if (seen.has(k)) return fail(`${f.path} is there twice in different letter case, which Windows sees as one file.`);
-    seen.add(k);
-  }
-  if (kind === 'installer') {
-    const depth = (p) => p.split('/').length;
-    const setup = (p) => /^setup/i.test(base(p));
-    const cands = fs.map((f) => f.path).filter((p) => /^(exe|msi)$/.test(ext(p)));
-    if (!cands.length) return fail("There's no .exe or .msi among these files. Choose the installer too.");
-    cands.sort((a, b) => depth(a) - depth(b) || setup(b) - setup(a) || (a < b ? -1 : 1));
-    return { ...out, source: 'installer', installer: cands[0], installers: cands };
-  }
-  const one = fs.length === 1 && !fs[0].path.includes('/') ? ext(fs[0].path) : '';
-  if (one === 'exe' || one === 'zip') return { ...out, source: one };
-  if (!fs.some((f) => ext(f.path) === 'exe')) return fail("There's no .exe among these files. Choose the game's folder.");
-  return { ...out, source: 'folder' };
-}
-
-// prettyName is a first guess at an app's name from its file or folder:
-// setup_heroes_3_(12345).exe → Heroes 3.
-export function prettyName(p) {
-  const raw = base(p).replace(/\.(exe|msi|zip)$/i, '');
-  let s = raw.replace(/^(setup|install(er)?)(?=[_ .-])[_ .-]*/i, '').replace(/\(\d+\)/g, ' ').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!s) s = raw.trim();
-  s = s.charAt(0).toUpperCase() + s.slice(1);
-  return [...s].slice(0, LIMITS.name).join('').trim();
-}
-
-// ---- places
-
-const PLACE_WHY = { 'drive-not-connected': "isn't connected", 'wrong-filesystem': "can't hold apps", 'unknown-drive': 'unknown drive' };
-
-export const placeLabel = (p) => (p && p.label) || 'System drive';
-export const placeText = (p) => `${placeLabel(p)} · ${p.ok ? `${bytes(p.free)} free` : PLACE_WHY[p.reason] || "can't be used"}`;
-
-// pickPlace: the system drive when it fits, else the usable place with the
-// most room.
-export function pickPlace(places, need) {
-  const ok = list(places).filter((p) => p && p.ok);
-  return ok.find((p) => Number(p.free) >= need) || ok.sort((a, b) => b.free - a.free)[0] || null;
-}
-
-export function spaceError(p, need) {
-  if (!p) return 'Choose a drive.';
-  if (!p.ok) return `${placeLabel(p)} ${PLACE_WHY[p.reason] || "can't be used"}. Choose another drive.`;
-  return Number(p.free) < need ? `Not enough space on ${placeLabel(p)}: it needs ${bytes(need)}, and ${bytes(p.free)} is free.` : '';
-}
-
-// ---- arguments: a line of words, "two words" kept as one
-
-export function parseArgs(text) {
-  const s = String(text || '');
-  const re = /"([^"]*)"|(\S+)/g;
-  const out = [];
-  for (let m = re.exec(s); m; m = re.exec(s)) out.push(m[1] ?? m[2]);
-  return out;
-}
-
+// formatArgs is arguments as a line of words, "two words" kept as one.
 export const formatArgs = (a) => list(a).map((w) => (w === '' || /\s/.test(w) ? `"${w}"` : w)).join(' ');
 
-export function argsError(a) {
-  if (a.length > LIMITS.args) return `Use at most ${LIMITS.args} arguments.`;
-  for (const w of a) {
-    if (w === '') return 'Leave out empty "" arguments.';
-    if (/["%]/.test(w) || CONTROL.test(w)) return `Arguments can't have % or control characters, and " only in pairs around words.`;
-    if (size(w) > LIMITS.argBytes) return `Keep each argument to ${LIMITS.argBytes} characters.`;
-  }
-  return '';
-}
-
-// removeVars fills the remove confirm (confirms.js app-remove).
-export const removeVars = (x) => ({ name: x.name, drive: drive(x), size: bytes(Number(x.used) || Number(x.received) || 0) });
+// removeId and removeVars are the remove confirm (confirms.js app-remove,
+// and app-remove-split for an app whose installer is kept apart).
+export const removeId = (x) => (split(x) ? 'app-remove-split' : 'app-remove');
+export const removeVars = (x) => ({ name: x.name, drive: drive(x), files: filesDrive(x), size: bytes(Number(x.used) || Number(x.received) || 0) });

@@ -83,6 +83,10 @@ steam
 # Sunshine with the PyroWave codec, built from forks/ into the local repo
 # [vaporos] (build/forks.sh); it pulls in pyrowave.
 vaporos/sunshine
+# bsdtar unpacks the .7z, .rar and .iso archives people add in Apps
+# (`vos apps bsdtar`). pacman pulls libarchive in already; it is named here
+# so Apps never loses it to a change of pacman's dependencies.
+libarchive
 
 # ---- Audio: PipeWire for everything, 32-bit clients included
 pipewire
