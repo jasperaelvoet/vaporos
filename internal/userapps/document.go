@@ -50,6 +50,8 @@ type DocApp struct {
 	Received   int64       `json:"received"`
 	Installer  string      `json:"installer"`
 	Installers []string    `json:"installers"`
+	Checked    string      `json:"checked"`
+	Damaged    []string    `json:"damaged"`
 	Target     string      `json:"target"`
 	Workdir    string      `json:"workdir"`
 	Args       []string    `json:"args"`
@@ -182,7 +184,7 @@ func (s *Service) Document() (*Document, error) {
 func (s *Service) docApp(a *App, ms []gamedrive.Mount, rec []int64, job *Job, sj steamJSON, prep *prepared, running []uint64) DocApp {
 	x := DocApp{ID: a.ID, Key: a.Key, Name: a.Name, Kind: a.Kind, Source: a.Source, Disk: a.Disk,
 		FilesDisk: a.FilesDisk, State: a.State, Phase: a.Phase, Error: a.Error, Files: []DocFile{},
-		Installer: a.Installer, Installers: nonNil(a.Installers), Target: a.Target, Workdir: a.Workdir,
+		Installer: a.Installer, Installers: nonNil(a.Installers), Checked: a.Checked, Damaged: nonNil(a.Damaged), Target: a.Target, Workdir: a.Workdir,
 		Args: nonNil(a.Args), Candidates: []Candidate{}, Used: a.Used + a.FilesUsed, Job: job}
 	if p, err := a.Place(); err == nil && !p.System {
 		x.Drive.Label = p.Name

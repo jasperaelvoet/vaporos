@@ -82,6 +82,10 @@ func TestCLIUsage(t *testing.T) {
 		{"unpack", "--files-root", root},
 		{"unpack", "--root", root, "--archive=game.zip"},
 		{"installers", "--files-root", root},
+		{"verify", "--files-root", root}, // a portable app
+		{"verify", "--root", root},
+		{"cls-fix", "--root", root, "--watch", "1234"}, // a portable app
+		{"cls-fix", "--files-root", root, "--watch", "1234"},
 		{"bsdtar", "x"},
 		{"purge", "--dir", root},
 		{"purge", "--dir", "/tmp/.trash-az7tq2rkxva-1"},
@@ -140,5 +144,88 @@ func TestCLIDriveGoneDuringUnpack(t *testing.T) {
 	}
 	if code, out, _ := b.run("unpack", "--files-root", root, "--archive=game.zip"); code != 1 || out != `{"refused":"drive-not-connected"}`+"\n" {
 		t.Errorf("unplugged during it: exit %d, %q", code, out)
+	}
+}
+
+func TestCLIVerifyAndClsFix(t *testing.T) {
+	b := newCLIBox(t)
+	idle := cliIdle
+	t.Cleanup(func() { cliIdle = idle })
+	cliIdle = func() {} // not the test's own threads
+	a := installerApp()
+	a.Files = []File{{"setup.exe", 2}, {"MD5/list.md5", 2}}
+	root := b.add(a)
+	cliWrite(t, filepath.Join(root, "files/setup.exe"), []byte("MZ"))
+	cliWrite(t, filepath.Join(root, "files/MD5/list.md5"), []byte(md5hex("MZ")+" *..\\setup.exe\r\n"))
+	code, out, errs := b.run("verify", "--files-root", root)
+	if code != 0 || out != `{"checked":"ok","damaged":[],"files":1,"bytes":2}`+"\n" || !strings.Contains(errs, `{"bytes":2,"total":2}`) {
+		t.Fatalf("verify: exit %d, %q, %q", code, out, errs)
+	}
+	for _, args := range [][]string{
+		{"cls-fix", "--root", root},
+		{"cls-fix", "--root", root, "--watch", "1"},
+		{"cls-fix", "--root", root, "--watch", "x"},
+	} {
+		if code, out, _ := b.run(args...); code != 2 || out != "" {
+			t.Errorf("%q: exit %d, %q", args, code, out)
+		}
+	}
+	old := procDir
+	t.Cleanup(func() { procDir = old })
+	procDir = t.TempDir() // no such pid: it ends at once
+	if code, out, errs := b.run("cls-fix", "--root", root, "--watch", "4242"); code != 0 || out != "" || errs != "" {
+		t.Fatalf("cls-fix: exit %d, %q, %q", code, out, errs)
+	}
+}
+
+// A file the check cannot read is damaged while its drive holds, and the
+// drive's refusal once the drive went during the check (judged at once,
+// or a moment later), so the check runs again.
+func TestCLIVerifyDriveGone(t *testing.T) {
+	b := newCLIBox(t)
+	idle, again := cliIdle, verifyAgain
+	t.Cleanup(func() { cliIdle, verifyAgain = idle, again })
+	cliIdle, verifyAgain = func() {}, 0
+	disk := filepath.Join(gamedrive.MntBase, "SATA1TB")
+	a := installerApp()
+	a.Disk, a.UUID, a.FilesDisk, a.FilesUUID = disk, testUUID, disk, testUUID
+	a.Files = []File{{"setup.exe", 2}, {"fg-01.bin", 4}, {"MD5/list.md5", 2}}
+	root := b.add(a)
+	cliWrite(t, filepath.Join(root, "files/setup.exe"), []byte("MZ"))
+	cliWrite(t, filepath.Join(root, "files/fg-01.bin"), []byte("part"))
+	cliWrite(t, filepath.Join(root, "files/MD5/list.md5"), []byte(md5hex("MZ")+" *..\\setup.exe\r\n"+md5hex("part")+" *..\\fg-01.bin\r\n"))
+	cliMust(t, os.Chmod(filepath.Join(root, "files/fg-01.bin"), 0))
+	t.Cleanup(func() { os.Chmod(filepath.Join(root, "files/fg-01.bin"), 0o644) })
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file without permissions")
+	}
+	code, out, _ := b.run("verify", "--files-root", root)
+	if code != 0 || out != `{"checked":"damaged","damaged":["fg-01.bin"],"files":2,"bytes":2}`+"\n" {
+		t.Fatalf("connected: exit %d, %q", code, out)
+	}
+	all := b.ms
+	for _, after := range []int{1, 2} { // gone at the first judgement after, or at the second
+		calls := 0
+		cliMounts = func() ([]gamedrive.Mount, error) {
+			if calls++; calls > after {
+				return all[:1], nil
+			}
+			return all, nil
+		}
+		if code, out, _ := b.run("verify", "--files-root", root); code != 1 || out != `{"refused":"drive-not-connected"}`+"\n" {
+			t.Errorf("gone after %d judgements: exit %d, %q", after, code, out)
+		}
+	}
+	// Every file read: the place is not judged again.
+	cliMust(t, os.Chmod(filepath.Join(root, "files/fg-01.bin"), 0o644))
+	calls := 0
+	cliMounts = func() ([]gamedrive.Mount, error) {
+		if calls++; calls > 1 {
+			return all[:1], nil
+		}
+		return all, nil
+	}
+	if code, out, _ := b.run("verify", "--files-root", root); code != 0 || out != `{"checked":"ok","damaged":[],"files":2,"bytes":6}`+"\n" {
+		t.Errorf("all read: exit %d, %q", code, out)
 	}
 }

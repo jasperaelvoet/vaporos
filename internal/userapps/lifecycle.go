@@ -243,30 +243,45 @@ func modTime(base, rel string) (time.Time, error) {
 }
 
 // Remove removes app id (DELETE /apps/{id}): refused while its tile runs
-// or another change of it runs.
+// or another change of it runs, except a check of its files, which it
+// stops.
 func (s *Service) Remove(id string) error {
 	prep, running := readPrepared(), s.runningApps()
-	s.mu.Lock()
-	r, err := s.load()
-	if err != nil {
+	var st *appState
+	for stopped := false; ; stopped = true {
+		s.mu.Lock()
+		r, err := s.load()
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		a := r.Find(id)
+		if a == nil {
+			s.mu.Unlock()
+			return &apiError{404, map[string]any{"error": "no such app"}}
+		}
+		if runs(a.Key, prep, running) {
+			s.mu.Unlock()
+			return refuse(409, "running")
+		}
+		if s.begin(id, "remove") {
+			st = s.states[id]
+			s.mu.Unlock()
+			break
+		}
+		cur := s.states[id]
+		if stopped || cur.op != "verify" || cur.stop == nil {
+			s.mu.Unlock()
+			return refuse(409, "busy")
+		}
+		stop, done := cur.stop, cur.done
 		s.mu.Unlock()
-		return err
+		stop()
+		select {
+		case <-done:
+		case <-time.After(removeWait):
+		}
 	}
-	a := r.Find(id)
-	if a == nil {
-		s.mu.Unlock()
-		return &apiError{404, map[string]any{"error": "no such app"}}
-	}
-	if runs(a.Key, prep, running) {
-		s.mu.Unlock()
-		return refuse(409, "running")
-	}
-	if !s.begin(id, "remove") {
-		s.mu.Unlock()
-		return refuse(409, "busy")
-	}
-	st := s.states[id]
-	s.mu.Unlock()
 	st.up.Lock() // a chunk under way ends first
 	st.up.Unlock()
 	if err := s.remove(id); err != nil {

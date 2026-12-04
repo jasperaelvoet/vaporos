@@ -25,6 +25,40 @@ export const inFolder = (x) => x.source === 'folder' || list(x.files).some((f) =
 // split: its installer is kept on another drive than the one it installs to.
 export const split = (x) => !!(x && x.files_disk && x.files_disk !== x.disk);
 
+// The check of its files against MD5 lists (Apps, Checking the files). due:
+// to be checked before its installer may run (no checked field: never);
+// broken: damaged with the installer still to run, a fault.
+const checking = (x) => !!(x && x.job && x.job.kind === 'verify');
+const damaged = (x) => installs(x) && x.checked === 'damaged';
+const due = (x) => installs(x) && x.phase === 'install' && x.checked === '';
+const broken = (x) => damaged(x) && x.phase === 'install' && x.state === 'ready';
+// recheckable: a check may find a list (HasChecksums; an archive's are unpacked).
+const recheckable = (x) => src(x) === 'installer-archive' || list(x.files).some((f) => /^([^/]*\/){0,2}[^/]*\.md5$/i.test(f.path) && f.size <= 1 << 20);
+const firsts = (ps) => (ps.length > 3 ? `${ps.slice(0, 3).join(', ')} and ${ps.length - 3} more` : ps.join(', '));
+
+export function damagedLine(x) {
+  const ps = list(x.damaged);
+  const n = x.name || 'it';
+  return `${!ps.length ? `Some of ${n}'s installer files don't match their checksums.` : ps.length === 1 ? `${ps[0]} doesn't match its checksum.` : `${ps[0]} and ${plural(ps.length - 1, 'other file')} don't match their checksums.`} Remove ${n} and add it again with a fresh copy.`;
+}
+
+// checkedText is Details' Checksums row: '' with nothing to say.
+export function checkedText(x) {
+  const ps = list(x.damaged);
+  if (!installs(x) || checking(x)) return '';
+  if (x.checked === 'ok') return 'Files check out';
+  if (x.checked === 'unchecked') return recheckable(x) ? 'Not checked' : '';
+  return damaged(x) ? `${ps.length ? firsts(ps) : 'Some'} ${ps.length === 1 ? "doesn't" : "don't"} match` : '';
+}
+
+// verifyAt is where Check files again shows, when the box would take it:
+// the card while the installer waits on it, else Details after a check.
+export function verifyAt(x) {
+  const d = filesDriveOf(x);
+  if (!installs(x) || x.state !== 'ready' || x.running || x.job || (d && d.connected === false) || (x.checked === 'unchecked' && !recheckable(x)) || x.checked === undefined) return '';
+  return x.phase === 'install' && (damaged(x) || x.checked === '') ? 'card' : 'details';
+}
+
 export const MULTI_PART = 'VaporOS takes an archive in one file. Unpack it on your computer and add the folder instead.';
 export const INSTALL_HINT = 'If the installer offers DirectX or Visual C++, untick them: Proton has them. On a FitGirl setup with 16 GB of memory or less, tick its 2 GB limit.';
 
@@ -144,10 +178,27 @@ export function look(x, up = null) {
     out.plain = 'Looking for programs';
     return out;
   }
+  if (checking(x)) {
+    const j = x.job;
+    out.plain = 'Checking files';
+    out.bar = Number(j.total) > 0 ? { value: percent((Number(j.bytes) / Number(j.total)) * 100), text: of(j.bytes, j.total) } : { value: null, text: 'Getting ready' };
+    out.line = `VaporOS checks ${name}'s files against their checksums. You can close this page.`;
+    return out;
+  }
   if (x.running) {
     out.plain = x.phase === 'install' ? 'Installing' : 'Running';
     out.line = x.phase === 'install' ? 'Installing in your stream. VaporOS looks at what it installed once it closes.' : `${name} is running in your stream.`;
     out.warm = x.phase === 'play';
+    return out;
+  }
+  if (broken(x)) {
+    out.fault = true;
+    out.line = damagedLine(x);
+    return out;
+  }
+  if (due(x) && x.state === 'ready') {
+    out.plain = 'Ready to install';
+    out.line = `VaporOS checks ${name}'s files before its installer runs.`;
     return out;
   }
   if (x.phase === 'install') {
@@ -181,11 +232,12 @@ function needs(x) {
 // reachable: the drives its next step uses are connected.
 export const reachable = (x) => !needs(x).some((d) => d && d.connected === false);
 
-// canStart: the Start button, which starts the tile in the stream that runs.
-export const canStart = (x, doc) => !!(doc && doc.streaming) && reachable(x) && x.state === 'ready' && !x.running && !!x.steam && x.steam.status === 'added' && (x.phase === 'install' || !!x.target);
+// canStart: the Start button, which starts the tile in the stream that runs
+// (an installer not while the hook says damaged or verifying).
+export const canStart = (x, doc) => !!(doc && doc.streaming) && reachable(x) && x.state === 'ready' && !x.running && !!x.steam && x.steam.status === 'added' && (x.phase === 'install' ? !damaged(x) && !due(x) && !checking(x) : !!x.target);
 
 // canReinstall: Run installer again, by the install phase's drives.
-export const canReinstall = (x) => installs(x) && x.state === 'ready' && x.phase === 'play' && !x.running && reachable({ ...x, phase: 'install' });
+export const canReinstall = (x) => installs(x) && x.state === 'ready' && x.phase === 'play' && !x.running && !x.job && !damaged(x) && reachable({ ...x, phase: 'install' });
 
 // canPick: the program and its arguments can be chosen.
 export const canPick = (x) => reachable(x) && x.state === 'ready' && x.phase === 'play' && !x.job;
@@ -196,13 +248,15 @@ export function rowLine(doc) {
   const xs = doc.apps;
   if (!xs.length) return ['Your own Windows games', ''];
   const head = plural(xs.length, 'app');
-  const failed = xs.filter((x) => x.state === 'failed').length;
+  const failed = xs.filter((x) => x.state === 'failed' || broken(x)).length;
   const up = xs.find((x) => x.state === 'receiving');
   const unpack = xs.find((x) => x.state === 'unpacking');
+  const check = xs.find(checking);
   const pending = xs.filter((x) => x.steam && x.steam.status === 'pending').length;
   if (failed) return [`${head} · ${failed} ${failed === 1 ? 'needs' : 'need'} attention`, 'cold'];
   if (up) return [`${head} · uploading ${up.name} · ${share(up)}%`, 'hot'];
   if (unpack) return [`${head} · unpacking ${unpack.name}`, 'hot'];
+  if (check) return [`${head} · checking ${check.name}'s files`, 'hot'];
   if (pending) return [`${head} · ${plural(pending, 'new tile')} ${pending === 1 ? 'waits' : 'wait'} for Steam`, 'warm'];
   return [head, ''];
 }

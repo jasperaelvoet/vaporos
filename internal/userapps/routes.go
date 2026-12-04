@@ -31,6 +31,7 @@ func (s *Service) register(srv router) {
 	srv.Handle("POST", "/apps/{id}/finish", api.Authed, s.handleFinish)
 	srv.Handle("PUT", "/apps/{id}", api.Authed, s.handleChange)
 	srv.Handle("POST", "/apps/{id}/scan", api.Authed, s.handleScan)
+	srv.Handle("POST", "/apps/{id}/verify", api.Authed, s.handleVerify)
 	srv.Handle("POST", "/apps/{id}/start", api.Authed, s.handleStart)
 	srv.Handle("POST", "/apps/{id}/readd", api.Authed, s.handleReadd)
 	srv.Handle("DELETE", "/apps/{id}", api.Authed, s.handleRemove)
@@ -191,7 +192,19 @@ func (s *Service) Change(ctx context.Context, id string, req ChangeRequest) erro
 	}
 	x := a.Clone()
 	s.mu.Unlock()
-	defer s.end(id)
+	due := false // an install run again whose files were never checked
+	defer func() {
+		s.end(id)
+		if due {
+			s.mu.Lock()
+			ok := s.beginVerify(id)
+			s.mu.Unlock()
+			if ok {
+				s.changed()
+				s.background(func(ctx context.Context) { s.verifyApp(ctx, id) })
+			}
+		}
+	}()
 
 	renamed := false
 	if req.Name != nil {
@@ -293,6 +306,7 @@ func (s *Service) Change(ctx context.Context, id string, req ChangeRequest) erro
 		y := r.Apps[i]
 		y.Name, y.Target, y.Workdir, y.Args, y.Phase, y.Error = x.Name, x.Target, x.Workdir, x.Args, x.Phase, x.Error
 		y.Installer = x.Installer
+		due = verifyDue(y)
 		return nil
 	})
 	s.mu.Unlock()

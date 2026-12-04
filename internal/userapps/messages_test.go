@@ -55,6 +55,12 @@ func TestMessageText(t *testing.T) {
 		{CodeSettingUp, setup.Key,
 			"VaporOS is looking at what Heroes installed. Start it again in a moment.",
 			"VaporOS is looking at what the app installed. Start it again in a moment."},
+		{CodeDamaged, setup.Key,
+			"Heroes's installer files are damaged. Check it in Apps in VaporOS.",
+			"The app's installer files are damaged. Check it in Apps in VaporOS."},
+		{CodeVerifying, setup.Key,
+			"VaporOS is checking Heroes's files. Start it again in a moment.",
+			"VaporOS is checking the app's files. Start it again in a moment."},
 	} {
 		if got, ok := (helper{}).MessageTextFor(c.code, c.key); !ok || got != c.want {
 			t.Errorf("%s for %s: %q, %v\nwant %q", c.code, c.key, got, ok, c.want)

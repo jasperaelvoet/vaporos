@@ -1,0 +1,265 @@
+{
+  "description": "FitGirl repacks checked against their MD5 lists: Cyberpunk 2077's files are being checked, and the check of Hades II found a damaged part, so its installer can't run until its files check out.",
+  "patch": {
+    "apps": {
+      "apps": [
+        {
+          "id": "aq3x7kd2mwp",
+          "key": "aq3x7kd2mwp",
+          "name": "Heroes of Might and Magic 3",
+          "kind": "windows",
+          "source": "installer",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "files_disk": "/var",
+          "files_drive": {
+            "label": "",
+            "connected": true
+          },
+          "state": "ready",
+          "phase": "play",
+          "error": "",
+          "files": [
+            {
+              "path": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe",
+              "size": 1546824,
+              "received": 1546824
+            },
+            {
+              "path": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740)-1.bin",
+              "size": 1021315072,
+              "received": 1021315072
+            }
+          ],
+          "bytes": 1022861896,
+          "received": 1022861896,
+          "installer": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe",
+          "installers": [
+            "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe"
+          ],
+          "checked": "unchecked",
+          "damaged": [],
+          "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe",
+          "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
+          "args": [],
+          "candidates": [
+            {
+              "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe",
+              "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
+              "args": [],
+              "label": "Heroes of Might and Magic 3 Complete",
+              "from": "start-menu"
+            },
+            {
+              "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/HD_Launcher.exe",
+              "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
+              "args": [],
+              "label": "HoMM 3 HD Launcher",
+              "from": "desktop"
+            }
+          ],
+          "used": 2318000000,
+          "steam": {
+            "status": "added",
+            "gameid": "15272261147437301760"
+          },
+          "running": false,
+          "job": null
+        },
+        {
+          "id": "acp77fg2vrf",
+          "key": "acp77fg2vrf",
+          "name": "Cyberpunk 2077 - Ultimate Edition",
+          "kind": "windows",
+          "source": "installer",
+          "disk": "/var/mnt/Games",
+          "drive": {
+            "label": "Games",
+            "connected": true
+          },
+          "files_disk": "/var/mnt/Games",
+          "files_drive": {
+            "label": "Games",
+            "connected": true
+          },
+          "state": "ready",
+          "phase": "install",
+          "error": "",
+          "files": [
+            {
+              "path": "MD5/QuickSFV.EXE",
+              "size": 103424,
+              "received": 103424
+            },
+            {
+              "path": "MD5/QuickSFV.ini",
+              "size": 145,
+              "received": 145
+            },
+            {
+              "path": "MD5/fitgirl-bins.md5",
+              "size": 1306,
+              "received": 1306
+            },
+            {
+              "path": "setup.exe",
+              "size": 6045696,
+              "received": 6045696
+            },
+            {
+              "path": "fg-01.bin",
+              "size": 6442450944,
+              "received": 6442450944
+            },
+            {
+              "path": "fg-02.bin",
+              "size": 6442450944,
+              "received": 6442450944
+            },
+            {
+              "path": "fg-03.bin",
+              "size": 6442450944,
+              "received": 6442450944
+            },
+            {
+              "path": "fg-04.bin",
+              "size": 6442450944,
+              "received": 6442450944
+            },
+            {
+              "path": "fg-05.bin",
+              "size": 6442450944,
+              "received": 6442450944
+            },
+            {
+              "path": "fg-06.bin",
+              "size": 6442450944,
+              "received": 6442450944
+            },
+            {
+              "path": "fg-07.bin",
+              "size": 6442450944,
+              "received": 6442450944
+            },
+            {
+              "path": "fg-08.bin",
+              "size": 6442450944,
+              "received": 6442450944
+            },
+            {
+              "path": "fg-09.bin",
+              "size": 3712418816,
+              "received": 3712418816
+            }
+          ],
+          "bytes": 55258176939,
+          "received": 55258176939,
+          "installer": "setup.exe",
+          "installers": [
+            "setup.exe",
+            "MD5/QuickSFV.EXE"
+          ],
+          "checked": "",
+          "damaged": [],
+          "target": "",
+          "workdir": "",
+          "args": [],
+          "candidates": [],
+          "used": 55258176939,
+          "steam": {
+            "status": "added",
+            "gameid": "9648436927174541312"
+          },
+          "running": false,
+          "job": {
+            "kind": "verify",
+            "bytes": 19327352832,
+            "total": 55258176939
+          }
+        },
+        {
+          "id": "ahgw4lgcy3k",
+          "key": "ahgw4lgcy3k",
+          "name": "Hades II",
+          "kind": "windows",
+          "source": "installer",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "files_disk": "/var",
+          "files_drive": {
+            "label": "",
+            "connected": true
+          },
+          "state": "ready",
+          "phase": "install",
+          "error": "",
+          "files": [
+            {
+              "path": "MD5/QuickSFV.EXE",
+              "size": 103424,
+              "received": 103424
+            },
+            {
+              "path": "MD5/QuickSFV.ini",
+              "size": 145,
+              "received": 145
+            },
+            {
+              "path": "MD5/fitgirl-bins.md5",
+              "size": 318,
+              "received": 318
+            },
+            {
+              "path": "setup.exe",
+              "size": 5966336,
+              "received": 5966336
+            },
+            {
+              "path": "fg-01.bin",
+              "size": 4294967296,
+              "received": 4294967296
+            },
+            {
+              "path": "fg-02.bin",
+              "size": 2389704704,
+              "received": 2389704704
+            }
+          ],
+          "bytes": 6690742223,
+          "received": 6690742223,
+          "installer": "setup.exe",
+          "installers": [
+            "setup.exe",
+            "MD5/QuickSFV.EXE"
+          ],
+          "checked": "damaged",
+          "damaged": [
+            "fg-02.bin"
+          ],
+          "target": "",
+          "workdir": "",
+          "args": [],
+          "candidates": [],
+          "used": 6690742223,
+          "steam": {
+            "status": "added",
+            "gameid": "16390604682092871680"
+          },
+          "running": false,
+          "job": null
+        }
+      ]
+    }
+  },
+  "expect": {
+    "hero": "ready",
+    "restart": [],
+    "cards": []
+  }
+}

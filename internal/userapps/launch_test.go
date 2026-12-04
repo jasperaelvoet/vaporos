@@ -65,9 +65,10 @@ const (
 // /var/lib/vos on it), the game drive SATA1TB, apps.json and each app's
 // root as vosd leaves it.
 type hookBox struct {
-	t    *testing.T
-	root string
-	rec  *Record
+	t      *testing.T
+	root   string
+	rec    *Record
+	clsFix []string // the roots the hook started vos apps cls-fix for
 }
 
 func newHookBox(t *testing.T) *hookBox {
@@ -94,16 +95,22 @@ func newHookBox(t *testing.T) *hookBox {
 	free := hookFree
 	t.Cleanup(func() { hookFree = free })
 	hookFree = func(string) (uint64, error) { return 1 << 40, nil }
+	start := startClsFix
+	t.Cleanup(func() { startClsFix = start })
+	startClsFix = func(root string) error {
+		b.clsFix = append(b.clsFix, root)
+		return nil
+	}
 
 	created := "2026-12-03T10:00:00Z"
 	game := filepath.Join(gamedrive.MntBase, "SATA1TB")
 	b.rec = &Record{Schema: Schema, Retired: []string{ShortcutRef(retiredKey)}, Apps: []*App{
 		{ID: setupID, Key: setupID, Name: "Heroes", Kind: KindWindows, Source: SourceInstaller, Disk: "/var", FilesDisk: "/var",
 			Files:     []File{{"setup (1).exe", 2}, {"setup (1)-1.bin", 2}},
-			Installer: "setup (1).exe", Installers: []string{"setup (1).exe"}, State: StateReady, Phase: PhaseInstall, Created: created},
+			Installer: "setup (1).exe", Installers: []string{"setup (1).exe"}, State: StateReady, Phase: PhaseInstall, Checked: CheckedUnchecked, Created: created},
 		{ID: msiID, Key: msiID + "-2", Name: "Office Thing", Kind: KindWindows, Source: SourceInstaller,
 			Disk: game, UUID: testUUID, FilesDisk: game, FilesUUID: testUUID,
-			Files: []File{{"Tools/Setup.MSI", 2}}, Installer: "Tools/Setup.MSI", Installers: []string{"Tools/Setup.MSI"}, State: StateReady, Phase: PhaseInstall, Created: created},
+			Files: []File{{"Tools/Setup.MSI", 2}}, Installer: "Tools/Setup.MSI", Installers: []string{"Tools/Setup.MSI"}, State: StateReady, Phase: PhaseInstall, Checked: CheckedUnchecked, Created: created},
 		{ID: folderID, Key: folderID, Name: "Portable Game", Kind: KindWindows, Source: SourceFolder,
 			Disk: game, UUID: testUUID, FilesDisk: game, FilesUUID: testUUID, Files: []File{{"Game/game.exe", 2}, {"Game/data.pak", 2}},
 			State: StateReady, Phase: PhasePlay, Target: "files/Game/game.exe", Workdir: "files/Game",
@@ -576,5 +583,75 @@ func TestLaunchInstallSplitRefusals(t *testing.T) {
 	b.mount(false)
 	if l, err := b.start(setupID, false); err != nil || hookEnvOf(l.Env, "STEAM_COMPAT_MOUNTS") != nil {
 		t.Fatalf("play with the installer's drive away: %v", err)
+	}
+}
+
+// An install run gets Proton's log in .vaporos and starts the CLS
+// watcher for its root; a play run gets neither.
+func TestLaunchInstallLogAndClsFix(t *testing.T) {
+	b := newHookBox(t)
+	root := b.app(setupID).Root()
+	l, err := b.start(setupID, true)
+	hookMust(t, err)
+	if got := hookEnvOf(l.Env, "PROTON_LOG"); !slices.Equal(got, []string{"1"}) {
+		t.Errorf("PROTON_LOG %q", got)
+	}
+	if got := hookEnvOf(l.Env, "PROTON_LOG_DIR"); !slices.Equal(got, []string{root + "/.vaporos"}) {
+		t.Errorf("PROTON_LOG_DIR %q", got)
+	}
+	if !slices.Equal(b.clsFix, []string{root}) {
+		t.Errorf("cls-fix started for %q", b.clsFix)
+	}
+
+	b.clsFix = nil
+	hookWrite(t, filepath.Join(b.app(heroesID).Root(), "pfx/drive_c/GOG Games/HoMM 3/HEROES3.exe"), "MZ")
+	l, err = b.start(heroesID, true)
+	hookMust(t, err)
+	if got := slices.Concat(hookEnvOf(l.Env, "PROTON_LOG"), hookEnvOf(l.Env, "PROTON_LOG_DIR")); len(got) != 0 || len(b.clsFix) != 0 {
+		t.Errorf("a play run: PROTON_LOG %q, cls-fix %q", got, b.clsFix)
+	}
+
+	// A watcher that cannot start leaves the run as it is.
+	startClsFix = func(string) error { return errors.New("no fork") }
+	hookMust(t, os.Chtimes(filepath.Join(root, InstallingRel), time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)))
+	b.app(setupID).ScannedAt = Timestamp(time.Now())
+	b.save()
+	if _, err := b.start(setupID, true); err != nil {
+		t.Fatalf("without the watcher: %v", err)
+	}
+}
+
+// The check of the files: damaged and not yet checked refuse an install
+// run; a play run never looks.
+func TestLaunchChecked(t *testing.T) {
+	b := newHookBox(t)
+	a := b.app(setupID)
+	a.Checked, a.Damaged = CheckedDamaged, []string{"fg-01.bin"}
+	b.save()
+	if _, err := b.start(setupID, true); refusalOf(err) != CodeDamaged {
+		t.Fatalf("damaged: %v", err)
+	}
+	a.Checked, a.Damaged = CheckedNone, []string{}
+	b.save()
+	if _, err := b.start(setupID, true); refusalOf(err) != CodeVerifying {
+		t.Fatalf("not checked: %v", err)
+	}
+	if len(b.clsFix) != 0 {
+		t.Fatalf("a refused run started cls-fix: %q", b.clsFix)
+	}
+	if _, err := os.Stat(filepath.Join(a.Root(), InstallingRel)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused run touched the marker: %v", err)
+	}
+	a.Checked = CheckedOK
+	b.save()
+	if _, err := b.start(setupID, true); err != nil {
+		t.Fatalf("checked ok: %v", err)
+	}
+	h := b.app(heroesID)
+	h.Checked, h.Damaged = CheckedDamaged, []string{"setup.exe"}
+	b.save()
+	hookWrite(t, filepath.Join(h.Root(), "pfx/drive_c/GOG Games/HoMM 3/HEROES3.exe"), "MZ")
+	if _, err := b.start(heroesID, true); err != nil {
+		t.Fatalf("play with damaged installer files: %v", err)
 	}
 }

@@ -141,7 +141,8 @@ func testFixtures(t *testing.T) *fixtureSet {
 // extensions' (an image downloading, a change waiting for a restart, and
 // extensions that need attention) and Apps' (none yet, an upload and an
 // unpack, an installer running in the stream, apps that need a choice,
-// installers in archives, and installers kept on a drive that is away).
+// installers in archives, installers kept on a drive that is away, and
+// installers' files checked against their MD5 lists).
 var appendixB = map[string][]string{
 	"presets": {"idle", "headless", "streaming", "pairing-1", "pairing-2", "keep-awake", "busy-web", "idle-countdown",
 		"no-wol", "empty", "ssh-on", "signed-out", "first-run",
@@ -152,7 +153,7 @@ var appendixB = map[string][]string{
 		"installer-code", "installer-waived", "installer-one-disk", "installer-no-disk",
 		"installer-source-error", "installer-two-vaporos", "installer-failed",
 		"extensions-installing", "extensions-restart", "extensions-attention",
-		"apps-empty", "apps-uploading", "apps-installing", "apps-pick", "apps-archive", "apps-split"},
+		"apps-empty", "apps-uploading", "apps-installing", "apps-pick", "apps-archive", "apps-split", "apps-verify"},
 	"scripts": {"stream", "stream-end", "pair", "update", "power-off", "wake", "reset"},
 }
 

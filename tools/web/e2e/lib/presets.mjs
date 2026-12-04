@@ -119,14 +119,15 @@ export const PRESETS = [
   { name: 'extensions-attention', group: 'extensions', topics: ['home', 'system', 'extensions'] },
   // GET /apps (internal/web/fixtures/base/apps.json): none yet, an upload
   // and an unpack, an installer running in the stream, apps that need a
-  // choice, installers in archives, and installers kept on a drive that is
-  // away.
+  // choice, installers in archives, installers kept on a drive that is
+  // away, and installers' files checked against their MD5 lists.
   { name: 'apps-empty', group: 'apps', topics: ['system', 'apps'] },
   { name: 'apps-uploading', group: 'apps', topics: ['system', 'apps'] },
   { name: 'apps-installing', group: 'apps', topics: ['home', 'system', 'apps'] },
   { name: 'apps-pick', group: 'apps', topics: ['system', 'apps'] },
   { name: 'apps-archive', group: 'apps', topics: ['system', 'apps'] },
   { name: 'apps-split', group: 'apps', topics: ['system', 'apps'] },
+  { name: 'apps-verify', group: 'apps', topics: ['system', 'apps'] },
   {
     name: 'installer-code',
     group: 'installer',

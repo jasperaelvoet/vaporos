@@ -3001,7 +3001,10 @@ const EXTENSIONS = [
 
 // A finished archive unpacks in APP_UNPACK_STEPS steps of APP_TICK, then
 // is scanned (an installer's archive is then ready to install from
-// APP_SETUP_INSTALLER); a tile started in the stream runs for APP_INSTALL_RUN (an
+// APP_SETUP_INSTALLER, its files unchecked: it holds no MD5 list); a
+// finished installer with an .md5 file among its files is checked in
+// APP_VERIFY_STEPS steps of at most APP_VERIFY_STEP bytes (and checks out);
+// a tile started in the stream runs for APP_INSTALL_RUN (an
 // installer, then the scan of what it installed) or APP_PLAY_RUN; Restart
 // Steam adds the pending tiles after APP_RESTART.
 const APP_TICK = 400;
@@ -3009,6 +3012,8 @@ const APP_INSTALL_RUN = 2000;
 const APP_PLAY_RUN = 4000;
 const APP_RESTART = 1200;
 const APP_UNPACK_STEPS = 5;
+const APP_VERIFY_STEPS = 3;
+const APP_VERIFY_STEP = 2 * 2 ** 30; // a preset's large check can be read before it ends
 const APP_MAX_CHUNK = 16 << 20;
 const APP_TOTAL = 2 ** 40; // userapps.MaxTotalBytes
 const APP_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
@@ -3038,6 +3043,9 @@ const appUnpacks = (src) => src === 'archive' || src === 'installer-archive';
 // document from before files_disk).
 const appFilesDisk = (x) => asStr(x.files_disk) || asStr(x.disk);
 const appFilesDrive = (x) => (has(x, 'files_drive') ? x.files_drive : x.drive);
+// appHasChecksums is userapps.HasChecksums: an .md5 list among the files,
+// at most 2 folders deep and 1 MiB.
+const appHasChecksums = (x) => asList(x.files).map(asObj).some((f) => suffixFold(asStr(f.path), '.md5') && asStr(f.path).split('/').length - 1 <= 2 && asNum(f.size) <= 1 << 20);
 const isInstaller = (p) => isExe(p) || suffixFold(p, '.msi');
 const pathDir = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '.');
 const pathBase = (p) => p.slice(p.lastIndexOf('/') + 1);
@@ -3236,6 +3244,12 @@ function appLater(e, kind, id, ms) {
   e.schedule('app-step', ms, { kind, id });
 }
 
+// appVerify starts the check of x's files.
+function appVerify(e, x) {
+  x.job = { kind: 'verify', bytes: 0, total: asNum(x.bytes) };
+  appLater(e, 'verify', asStr(x.id), APP_TICK);
+}
+
 function appRun(e, x) {
   x.running = true;
   appLater(e, 'run-end', asStr(x.id), x.phase === 'install' ? APP_INSTALL_RUN : APP_PLAY_RUN);
@@ -3280,6 +3294,8 @@ function appStep(e, kind, id) {
         x.used = 2 * asNum(x.bytes);
         x.installers = [APP_SETUP_INSTALLER];
         x.installer = APP_SETUP_INSTALLER;
+        x.checked = 'unchecked';
+        x.damaged = [];
       } else if (done >= total) {
         x.state = 'ready';
         x.job = { kind: 'scan' };
@@ -3313,6 +3329,20 @@ function appStep(e, kind, id) {
       else if (x.target === '') appAutoPick(x, cands, false);
       break;
     }
+    case 'verify': {
+      if (job.kind !== 'verify') return;
+      const total = asNum(job.total);
+      const done = Math.min(total, asNum(job.bytes) + Math.min(Math.ceil(total / APP_VERIFY_STEPS), APP_VERIFY_STEP));
+      if (done < total) {
+        x.job = { kind: 'verify', bytes: done, total };
+        appLater(e, 'verify', id, APP_TICK);
+        break;
+      }
+      x.job = null;
+      x.damaged = [];
+      x.checked = appHasChecksums(x) ? 'ok' : 'unchecked';
+      break;
+    }
     case 'run-end':
       if (x.running !== true) return;
       x.running = false;
@@ -3332,6 +3362,7 @@ function resumeApps(e) {
     const kind = asObj(x.job).kind;
     if (kind === 'unpack') appLater(e, 'unpack', asStr(x.id), APP_TICK);
     else if (kind === 'scan') appLater(e, 'scan', asStr(x.id), APP_TICK);
+    else if (kind === 'verify') appLater(e, 'verify', asStr(x.id), APP_TICK);
     else if (x.running === true) appRun(e, x);
   }
 }
@@ -3445,7 +3476,7 @@ const APPS = [
       files_disk: filesDisk, files_drive: { label: asStr(filesPlace.label), connected: true },
       state: 'receiving', phase: appInstalls(source) ? 'install' : 'play', error: '',
       files: files.map((f) => ({ path: f.path, size: f.size, received: 0 })), bytes: total, received: 0,
-      installer: inst, installers, target: '', workdir: '', args: [], candidates: [], used: 0,
+      installer: inst, installers, checked: '', damaged: [], target: '', workdir: '', args: [], candidates: [], used: 0,
       steam: { status: 'pending' }, running: false, job: null,
     };
     doc.apps = [...asList(doc.apps), x];
@@ -3503,6 +3534,13 @@ const APPS = [
     } else if (!appInstalls(asStr(x.source))) {
       x.job = { kind: 'scan' };
       appLater(this, 'scan', id, APP_TICK);
+    } else if (appHasChecksums(x)) {
+      x.checked = '';
+      x.damaged = [];
+      appVerify(this, x);
+    } else {
+      x.checked = 'unchecked';
+      x.damaged = [];
     }
     appsChanged(this);
     return x;
@@ -3571,6 +3609,8 @@ const APPS = [
       }
     }
     Object.assign(x, y);
+    // An app added before checks runs its installer again: checked first.
+    if (x.phase === 'install' && x.state === 'ready' && x.checked === '' && installs) appVerify(this, x);
     appsChanged(this);
     return x;
   }],
@@ -3588,6 +3628,21 @@ const APPS = [
     x.candidates = cands;
     if (x.target === '' && x.phase === 'play') appAutoPick(x, cands, appInstalls(asStr(x.source)));
     x.error = cands.length ? '' : 'nothing-found';
+    appsChanged(this);
+    return x;
+  }],
+  ['POST', '/apps/{id}/verify', AUTHED, function (r) {
+    const x = findApp(this, r.params.id);
+    if (!x) return appMissing();
+    if (!appInstalls(asStr(x.source))) return fail(400, `${asStr(x.name)} has no installer to check`);
+    if (x.state !== 'ready') return appRefuse(409, 'not-ready');
+    if (x.running === true) return appRefuse(409, 'running');
+    if (asObj(appFilesDrive(x)).connected !== true) return appRefuse(409, 'drive-not-connected');
+    if (appBusy(x)) return appRefuse(409, 'busy');
+    x.checked = '';
+    x.damaged = [];
+    if (appHasChecksums(x) || x.source === 'installer-archive') appVerify(this, x);
+    else x.checked = 'unchecked';
     appsChanged(this);
     return x;
   }],
@@ -3619,7 +3674,7 @@ const APPS = [
     const x = findApp(this, id);
     if (!x) return appMissing();
     if (x.running === true) return appRefuse(409, 'running');
-    if (appBusy(x)) return appRefuse(409, 'busy');
+    if (appBusy(x) && asObj(x.job).kind !== 'verify') return appRefuse(409, 'busy'); // a removal stops a check
     const doc = this.doc('apps');
     doc.apps = asList(doc.apps).filter((y) => asStr(asObj(y).id) !== id);
     const p = findPlace(this, appFilesDisk(x));

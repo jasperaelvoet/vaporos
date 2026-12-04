@@ -32,6 +32,9 @@ const (
 	CodeInstallerNotConnected = "installer-not-connected"
 	CodeInstallerMissing      = "installer-missing"
 	CodeNoSpace               = "no-space"
+	// The check of an installer's files (Checking the files).
+	CodeDamaged   = "damaged"
+	CodeVerifying = "verifying"
 )
 
 // codeHookFailed is the dispatcher's code for a hook's other errors: Apps
@@ -56,6 +59,8 @@ var sentences = map[string]string{
 	CodeInstallerNotConnected: "<drive>, which holds <name>'s installer, isn't connected. Connect it and start <name> again.",
 	CodeInstallerMissing:      "<name>'s installer is missing from <drive>. Remove <name> in VaporOS and add it again.",
 	CodeNoSpace:               "<drive> is almost full. Free some space, then start <name> again.",
+	CodeDamaged:               "<name>'s installer files are damaged. Check it in Apps in VaporOS.",
+	CodeVerifying:             "VaporOS is checking <name>'s files. Start it again in a moment.",
 }
 
 // MessageText words code without an app to name (extensions.MessageWords):

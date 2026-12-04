@@ -2,7 +2,6 @@ package userapps
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -613,6 +612,14 @@ func (s *Service) Finish(id string) (*App, error) {
 		if x.Unpacks() {
 			x.State = StateUnpacking
 		}
+		if x.Source == SourceInstaller {
+			// Its files are checked when they carry a list, before its
+			// first install run (Checking the files).
+			x.Checked, x.Damaged = CheckedUnchecked, []string{}
+			if HasChecksums(x.Files) {
+				x.Checked = CheckedNone
+			}
+		}
 		var bytes int64
 		for _, f := range x.Files {
 			bytes += f.Size
@@ -638,6 +645,8 @@ func (s *Service) Finish(id string) (*App, error) {
 		st.op, st.job = "unpack", &Job{Kind: "unpack"}
 	case out.Portable():
 		st.op, st.job = "scan", &Job{Kind: "scan"}
+	case out.Checked == CheckedNone:
+		st.op, st.job = "verify", &Job{Kind: "verify"}
 	default:
 		st.op = ""
 	}
@@ -648,6 +657,8 @@ func (s *Service) Finish(id string) (*App, error) {
 		s.background(func(ctx context.Context) { s.unpackThenScan(ctx, id) })
 	case out.Portable():
 		s.background(func(ctx context.Context) { s.scanReady(ctx, id) })
+	case out.Checked == CheckedNone:
+		s.background(func(ctx context.Context) { s.verifyApp(ctx, id) })
 	}
 	return out, nil
 }
@@ -732,28 +743,9 @@ func (s *Service) unpackThenScan(ctx context.Context, id string) {
 			return
 		}
 	}
-	progress := func(line []byte) {
-		var p UnpackProgress
-		if json.Unmarshal(line, &p) != nil {
-			return
-		}
-		s.mu.Lock()
-		if st := s.states[id]; st != nil && st.job != nil {
-			b, t := p.Bytes, p.Total
-			st.job.Bytes, st.job.Total = &b, &t
-		}
-		tell := s.now().Sub(s.tellAt) >= progressGap
-		if tell {
-			s.tellAt = s.now()
-		}
-		s.mu.Unlock()
-		if tell {
-			s.changed()
-		}
-	}
 	var res UnpackResult
 	err = s.runJob(ctx, "unpack", unpackLimit(a.Files[0].Size),
-		[]string{"unpack", "--files-root", a.FilesRoot(), "--archive=" + a.Files[0].Path}, &res, progress)
+		[]string{"unpack", "--files-root", a.FilesRoot(), "--archive=" + a.Files[0].Path}, &res, s.jobProgress(id))
 	if err != nil {
 		s.unpackFailed(ctx, id, err)
 		return
@@ -808,9 +800,10 @@ func (s *Service) unpackFailed(ctx context.Context, id string, err error) {
 
 // unpacked records an unpack's result (nil: not known, the archive was
 // gone): a portable app is ready and scanned; a setup's is ready in phase
-// install with the installers found, or failed with no-installer.
+// install with the installers found, its files then checked, or failed
+// with no-installer.
 func (s *Service) unpacked(ctx context.Context, id string, res *UnpackResult) {
-	scan := false
+	scan, verify := false, false
 	s.mu.Lock()
 	_, err := s.change(func(r *Record) error {
 		x := r.Find(id)
@@ -838,21 +831,32 @@ func (s *Service) unpacked(ctx context.Context, id string, res *UnpackResult) {
 			return nil
 		}
 		x.Phase, x.Installers, x.Installer = PhaseInstall, list, list[0]
+		x.Checked, x.Damaged = CheckedNone, []string{}
+		verify = true
 		return nil
 	})
-	if st := s.states[id]; st != nil && scan && err == nil {
-		st.op, st.job = "scan", &Job{Kind: "scan"}
+	if st := s.states[id]; st != nil && err == nil {
+		switch {
+		case scan:
+			st.op, st.job = "scan", &Job{Kind: "scan"}
+		case verify:
+			st.op, st.job = "verify", &Job{Kind: "verify"}
+		}
 	}
 	s.mu.Unlock()
 	if err != nil {
 		log.Printf("apps: %s: %v", id, err)
 	}
-	if !scan || err != nil {
+	switch {
+	case err != nil || !scan && !verify:
 		s.end(id)
-		return
+	case verify:
+		s.changed()
+		s.verifyApp(ctx, id)
+	default:
+		s.changed()
+		s.scanReady(ctx, id)
 	}
-	s.changed()
-	s.scanReady(ctx, id)
 }
 
 // CleanInstallers keeps, in their order, the installers an unpack of a
@@ -875,23 +879,33 @@ func CleanInstallers(list []string) []string {
 
 // resume unpacks again an archive whose unpack vosd's stop cut short, or whose
 // drive was not there: the command starts over, and an archive gone from a
-// drive that is there was unpacked. sweep runs it at start and whenever
-// the connected drives change.
+// drive that is there was unpacked. It checks the files of each app whose
+// check is due (verifyDue) the same way. sweep runs it at start and
+// whenever the connected drives change.
 func (s *Service) resume() {
 	s.mu.Lock()
 	r, err := s.load()
-	var ids []string
+	var ids, checks []string
 	if err == nil {
 		for _, a := range r.Apps {
-			if a.State == StateUnpacking && s.begin(a.ID, "unpack") {
+			switch {
+			case a.State == StateUnpacking && s.begin(a.ID, "unpack"):
 				s.states[a.ID].job = &Job{Kind: "unpack"}
 				ids = append(ids, a.ID)
+			case verifyDue(a) && s.beginVerify(a.ID):
+				checks = append(checks, a.ID)
 			}
 		}
 	}
 	s.mu.Unlock()
+	if len(checks) > 0 {
+		s.changed()
+	}
 	for _, id := range ids {
 		s.background(func(ctx context.Context) { s.unpackThenScan(ctx, id) })
+	}
+	for _, id := range checks {
+		s.background(func(ctx context.Context) { s.verifyApp(ctx, id) })
 	}
 }
 

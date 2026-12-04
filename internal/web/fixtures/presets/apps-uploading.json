@@ -40,6 +40,8 @@
           "installers": [
             "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe"
           ],
+          "checked": "unchecked",
+          "damaged": [],
           "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe",
           "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
           "args": [],
@@ -109,6 +111,8 @@
           "installers": [
             "setup_the_witcher_3_wild_hunt_game_of_the_year_edition_4.04_(64bit)_(61262).exe"
           ],
+          "checked": "",
+          "damaged": [],
           "target": "",
           "workdir": "",
           "args": [],
@@ -150,6 +154,8 @@
           "received": 2856420112,
           "installer": "",
           "installers": [],
+          "checked": "",
+          "damaged": [],
           "target": "",
           "workdir": "",
           "args": [],

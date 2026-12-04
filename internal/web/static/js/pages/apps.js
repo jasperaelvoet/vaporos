@@ -180,7 +180,10 @@ function actions(li, x, up) {
   const still = !!x.job || !!x.running;
   const many = (x.installers || []).length > 1;
   const change = many && W.installs(x) && x.state === 'ready' && x.phase === 'install' && !still;
-  const sig = [W.canStart(x, doc), uploading, resend, receiving && !complete(x), x.source, W.canPick(x), !!x.target, again, change, many, st === 'deleted', x.state, x.name, still];
+  const check = W.verifyAt(x) === 'card';
+  // A removal stops a check of its files.
+  const removable = !still || (!x.running && x.job.kind === 'verify');
+  const sig = [removable, W.canStart(x, doc), uploading, resend, receiving && !complete(x), x.source, W.canPick(x), !!x.target, again, change, many, st === 'deleted', x.state, x.name, still, check];
   const box = part(li, 'actions');
   if (changed(li, 'actions', sig)) {
     const had = box.contains(document.activeElement) ? document.activeElement.dataset.act : '';
@@ -197,11 +200,12 @@ function actions(li, x, up) {
       kids.push(button('choose', resend ? 'ghost' : 'primary', W.inFolder(x) ? 'Choose the folder' : x.files.length > 1 ? 'Choose the files' : 'Choose the file', of, () => repick(x.id)));
     }
     if (W.canPick(x)) kids.push(button('pick', x.target ? 'ghost' : 'primary', x.target ? 'Change program' : 'Choose program', ` for ${x.name}`, (b) => pick(x.id, b)));
+    if (check) kids.push(button('verify', 'ghost', 'Check files again', ` of ${x.name}`, (b) => verify(x.id, b)));
     if (st === 'deleted') kids.push(button('readd', 'ghost', 'Add to Steam again', ` for ${x.name}`, (b) => readd(x.id, b)));
     if (change) kids.push(button('installer', 'ghost', 'Change installer', ` for ${x.name}`, (b) => chooseInstaller(x.id, b, false)));
     if (again) kids.push(button('again', 'ghost', 'Run installer again', ` for ${x.name}`, (b) => (many ? chooseInstaller(x.id, b, true) : reinstall(x.id, b))));
     if (x.state !== 'failed' && !still) kids.push(button('rename', 'ghost', 'Rename', ` ${x.name}`, (b) => rename(x.id, b)));
-    if (!still) kids.push(button('remove', 'ghost', 'Remove', ` ${x.name}`, (b) => remove(x.id, b)));
+    if (removable) kids.push(button('remove', 'ghost', 'Remove', ` ${x.name}`, (b) => remove(x.id, b)));
     box.replaceChildren(...kids);
     if (had) {
       const same = box.querySelector(`[data-act="${had}"]`);
@@ -236,6 +240,16 @@ async function readd(id, btn) {
     notify(`${find(id)?.name || 'It'} ${W.PENDING.charAt(0).toLowerCase()}${W.PENDING.slice(1)}.`, { kind: 'ok' });
   }, fail);
   refocus(id, btn, 'readd');
+}
+
+// verify is Check files again; the card shows the check.
+async function verify(id, btn) {
+  await busy(btn, async () => {
+    const x = await api('POST', `/apps/${enc(id)}/verify`, {});
+    merge(x);
+    if (x.checked === 'unchecked') notify(`${x.name} has no checksums to check its files against.`, { kind: 'ok' });
+  }, fail);
+  refocus(id, btn, 'verify');
 }
 
 const reinstalled = (id) => notify(`The installer runs the next time you start ${find(id)?.name || 'it'} in Steam.`, { kind: 'ok' });
@@ -498,14 +512,21 @@ function facts(li, x) {
     ['Program', x.target, true],
     ['Arguments', W.formatArgs(x.args), true],
     ['Installer', W.installs(x) ? x.installer : '', true],
+    ['Checksums', W.checkedText(x)],
   ].filter((r) => r[1]);
   const files = (x.files || []).slice(0, 12).map((f) => [f.path, f.received < f.size ? W.of(f.received, f.size) : bytes(f.size)]);
   const more = Math.max(0, (x.files || []).length - files.length);
-  if (!changed(li, 'facts', [rows, files, more])) return;
+  const check = W.verifyAt(x) === 'details';
+  if (!changed(li, 'facts', [rows, files, more, check, x.name])) return;
   part(li, 'facts').replaceChildren(...rows.map(([k, v, mono]) => h('div', { class: 'apps-fact' }, h('dt', { text: k }), h('dd', { class: mono ? 'mono' : null, text: v }))));
   const items = files.map(([p, s]) => h('li', { class: 'apps-file' }, h('span', { class: 'apps-file-path', text: p }), h('span', { class: 'apps-file-size', text: s })));
   if (more) items.push(h('li', { class: 'apps-file apps-file-more', text: `and ${more} more` }));
   part(li, 'files').replaceChildren(...items);
+  const keys = part(li, 'more-keys');
+  const had = keys.contains(document.activeElement);
+  keys.replaceChildren(...(check ? [h('button', { class: KIND.ghost, type: 'button', onclick: (e) => verify(x.id, e.currentTarget) }, h('span', {}, 'Check files again', h('span', { class: 'sr-only', text: ` of ${x.name}` })))] : []));
+  keys.hidden = !check;
+  if (had && !check) part(li, 'name').focus({ preventScroll: true });
 }
 
 // --- start

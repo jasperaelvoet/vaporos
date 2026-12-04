@@ -29,4 +29,6 @@ func readPos(int, uint64, uint64) (int64, bool) { return 0, false }
 
 func prioritize() {}
 
+func prioritizeIdle() {}
+
 func landlockABI() int { return 0 }

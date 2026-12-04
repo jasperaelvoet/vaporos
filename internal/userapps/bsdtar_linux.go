@@ -253,3 +253,20 @@ func prioritize() {
 		unix.Syscall(unix.SYS_IOPRIO_SET, 1, uintptr(tid), ioprio) // IOPRIO_WHO_PROCESS
 	}
 }
+
+// prioritizeIdle makes a check of the files give way to everything: the
+// first the OOM killer takes, nice 19 and the idle I/O class on each of
+// its threads.
+func prioritizeIdle() {
+	os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0)
+	tasks, _ := os.ReadDir("/proc/self/task")
+	const ioprio = 3 << 13 // IOPRIO_CLASS_IDLE
+	for _, t := range tasks {
+		tid, err := strconv.Atoi(t.Name())
+		if err != nil {
+			continue
+		}
+		unix.Setpriority(unix.PRIO_PROCESS, tid, 19)
+		unix.Syscall(unix.SYS_IOPRIO_SET, 1, uintptr(tid), ioprio) // IOPRIO_WHO_PROCESS
+	}
+}

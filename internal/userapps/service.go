@@ -66,9 +66,14 @@ type appState struct {
 	job      *Job
 	tried    time.Time // the .vaporos/installing time the watch last scanned for
 	triedAt  time.Time // when
+	// A check of the files that runs: stop ends it, done closes once it
+	// ended (a removal stops it).
+	stop context.CancelFunc
+	done chan struct{}
 }
 
-// Job is an unpack or a scan under way (GET /apps, job).
+// Job is an unpack, a check of the files or a scan under way (GET
+// /apps, job).
 type Job struct {
 	Kind  string `json:"kind"`
 	Bytes *int64 `json:"bytes,omitempty"`
@@ -176,8 +181,8 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// Busy is idle shutdown's view (power.BusyFunc): an unpack, scan or purge
-// running, or a chunk in the last 3 minutes.
+// Busy is idle shutdown's view (power.BusyFunc): an unpack, check, scan
+// or purge running, or a chunk in the last 3 minutes.
 func (s *Service) Busy() (bool, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

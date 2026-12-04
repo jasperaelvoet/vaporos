@@ -4,7 +4,8 @@
 // has, choosing what an app starts, renaming, removing with its folder, Add
 // to Steam again, and Restart Steam with Start in the stream; installers
 // from a folder (its top folder left out) or inside an archive, choosing
-// which installer runs, and an installer kept on another drive. The words
+// which installer runs, an installer kept on another drive, and an
+// installer's files checked against their MD5 lists. The words
 // a card shows come from the fixtures through apps-words.js and
 // apps-files.js, the page's own pure modules. The IDs have no parity row
 // (BEYOND_PARITY in e2e/parity.mjs): the eight-page UI never had apps. See
@@ -241,6 +242,8 @@ export default [
           await lineOf(page, name, 'Once its tile shows, start it in Steam to run its installer.');
           assert.equal(await text(c.locator('.apps-hint')), W.INSTALL_HINT);
           assert.match(await text(c.locator('.apps-meta')), /^Installer · Ready to install · System drive$/);
+          // Its MD5 list was checked before the installer could run.
+          assert.equal(await c.locator('.apps-fact', { hasText: /^Checksums/ }).first().evaluate((el) => el.querySelector('dd').textContent), 'Files check out');
         });
       } finally {
         repack.gone();
@@ -357,6 +360,60 @@ export default [
         await closed(page, 'apps-add-sheet');
         await lineOf(page, 'Hades', 'Once its tile shows, start it in Steam to run its installer.');
         assert.equal(await text(card(page, 'Hades').locator('.apps-meta')), 'Installer · Ready to install · Installer on Games · Installs to System drive');
+      });
+    },
+  },
+  {
+    id: 'SYS-apps-verify',
+    ui: ['next'],
+    preset: 'apps-verify',
+    async run(t) {
+      const { page, step } = t;
+      const d = doc('apps-verify');
+      const checking = need(d.apps.find((a) => a.job && a.job.kind === 'verify' && a.phase === 'install'), "an installer whose files are being checked");
+      const bad = need(d.apps.find((a) => a.checked === 'damaged' && a.damaged.length === 1 && a.phase === 'install'), 'an installer with one damaged file');
+      await step('the System row counts the damaged installer as needing attention', async () => {
+        await open(t, '/system');
+        await until(page, (w) => document.getElementById('sum-apps').textContent.trim() === w, W.rowLine(d)[0]);
+        assert.match(W.rowLine(d)[0], /1 needs attention$/);
+      });
+      await step('a check shows its bytes and says why, with nothing to start or change', async () => {
+        await open(t);
+        const c = card(page, checking.name);
+        assert.equal(await text(c.locator('.apps-meta')), `Installer · Checking files · ${checking.drive.label}`);
+        // The fake goes on checking, so only the form of the bar's words is fixed.
+        assert.match(await text(c.locator('.apps-bar-text')), new RegExp(`^\\d+(\\.\\d)? of ${esc(W.of(checking.job.total, checking.job.total).split(' of ')[1])}$`));
+        assert.equal(await text(c.locator('.apps-line')), W.look(checking).line);
+        assert.equal(await c.getByRole('button', { name: `Check files again of ${checking.name}` }).count(), 0);
+        assert.equal(await c.getByRole('button', { name: `Rename ${checking.name}` }).count(), 0, 'no change while a job runs');
+        assert.equal(await c.getByRole('button', { name: `Remove ${checking.name}` }).count(), 1, 'a removal stops the check');
+      });
+      await step('a damaged file is named, the card needs attention, and its installer is held back', async () => {
+        const c = card(page, bad.name);
+        assert.equal(await c.getAttribute('data-state'), 'fault');
+        assert.equal(await c.locator('.apps-chip').isVisible(), true);
+        assert.equal(await text(c.locator('.apps-line')), `${bad.damaged[0]} doesn't match its checksum. Remove ${bad.name} and add it again with a fresh copy.`);
+        assert.equal(await c.locator('.apps-hint').isVisible(), false, 'no installer tips while it cannot run');
+        await c.locator('.apps-more-summary').click();
+        assert.equal(await c.locator('.apps-fact', { hasText: /^Checksums/ }).first().evaluate((el) => el.querySelector('dd').textContent), `${bad.damaged[0]} doesn't match`);
+        await assertAxe(page, 'a damaged installer with its details open');
+      });
+      await step('Check files again checks them, and once they check out the installer can run', async () => {
+        const c = card(page, bad.name);
+        const post = request(page, 'POST', `/apps/${bad.id}/verify`);
+        await c.getByRole('button', { name: `Check files again of ${bad.name}` }).click();
+        await post;
+        await lineOf(page, bad.name, `Start ${bad.name} in Steam to run its installer in your stream.`);
+        assert.equal(await c.getAttribute('data-state'), '');
+        assert.equal(await c.locator('.apps-chip').isVisible(), false);
+        assert.equal(await c.locator('.apps-fact', { hasText: /^Checksums/ }).first().evaluate((el) => el.querySelector('dd').textContent), 'Files check out');
+        // Checked again from Details now: the card's own actions are back to the install.
+        await c.locator('.apps-more-keys').getByRole('button', { name: `Check files again of ${bad.name}` }).waitFor();
+        assert.equal(await c.locator('.apps-actions').getByRole('button', { name: `Check files again of ${bad.name}` }).count(), 0);
+      });
+      await step('the other check ends the same way', async () => {
+        await lineOf(page, checking.name, `Start ${checking.name} in Steam to run its installer in your stream.`, 20000);
+        assert.equal(await card(page, checking.name).locator('.apps-progress').isVisible(), false);
       });
     },
   },

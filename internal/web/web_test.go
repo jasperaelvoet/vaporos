@@ -627,8 +627,11 @@ const (
 	// when Apps took installers in folders and archives and on a drive of
 	// their own: the add sheet's rules moved to apps-files.js (ranking,
 	// repack names, archives), the installer sheet and the two drives.
-	budgetTotalRaw = 859_000 // every embedded static file of every set (fonts included), until the legacy UI is deleted
-	budgetNextRaw  = 617_000 // the next set's own files (static/app.css, static/pages/, static/js/)
+	// Both took 4.5 kB more, 0.7 kB from full, when Apps checked an
+	// installer's files against its MD5 lists: the check's progress, the
+	// damaged card, its Details row and Check files again (3.8 kB raw).
+	budgetTotalRaw = 863_500 // every embedded static file of every set (fonts included), until the legacy UI is deleted
+	budgetNextRaw  = 621_500 // the next set's own files (static/app.css, static/pages/, static/js/)
 
 	// The next set (ARCH §3.3): what one page needs before it can paint and
 	// work, as served. Re-baselined when the page stylesheets and the web

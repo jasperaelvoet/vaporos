@@ -303,3 +303,72 @@ test('the installer kind: a folder loses its top folder, an archive is one, part
   assert.equal(W.isPart('g.part02.rar'), true);
   assert.equal(W.plan([f('a,b.exe')], 'installer').error, W.INSTALLER_NAME);
 });
+
+test("an installer's files checked against their MD5 lists: progress, damaged, Check files again", () => {
+  const md5 = [{ path: 'setup.exe', size: 1, received: 1 }, { path: 'fg-01.bin', size: 2 * GB, received: 2 * GB }, { path: 'MD5/fitgirl-bins.md5', size: 300, received: 300 }];
+  const x = app({ name: 'Hades II', files: md5, installers: ['setup.exe', 'MD5/QuickSFV.EXE'], checked: 'ok', damaged: [] });
+  // A check running: its bytes, and no install run until it ends.
+  const run = { ...x, checked: '', job: { kind: 'verify', bytes: 5e8, total: 2e9 } };
+  let L = W.look(run);
+  assert.deepEqual([L.plain, L.bar.value, L.bar.text, L.fault], ['Checking files', 25, '0.5 of 2.0 GB', false]);
+  assert.equal(L.line, "VaporOS checks Hades II's files against their checksums. You can close this page.");
+  assert.equal(W.look({ ...run, job: { kind: 'verify' } }).bar.text, 'Getting ready');
+  assert.equal(W.canStart(run, { streaming: true }), false, 'the hook says verifying');
+  assert.equal(W.verifyAt(run), '', 'busy while it runs');
+  assert.equal(W.checkedText(run), '');
+  assert.deepEqual(W.rowLine({ apps: [run] }), ["1 app · checking Hades II's files", 'hot']);
+  // Damaged: the first file named, a fault, no install run, Check files again on the card.
+  const bad = { ...x, checked: 'damaged', damaged: ['fg-02.bin'] };
+  L = W.look(bad);
+  assert.deepEqual([L.fault, L.plain, L.hint], [true, '', '']);
+  assert.equal(L.line, "fg-02.bin doesn't match its checksum. Remove Hades II and add it again with a fresh copy.");
+  assert.equal(W.look({ ...bad, damaged: ['fg-02.bin', 'fg-03.bin', 'fg-04.bin'] }).line, "fg-02.bin and 2 other files don't match their checksums. Remove Hades II and add it again with a fresh copy.");
+  assert.equal(W.look({ ...bad, damaged: ['fg-02.bin', 'fg-03.bin'] }).line, "fg-02.bin and 1 other file don't match their checksums. Remove Hades II and add it again with a fresh copy.");
+  assert.equal(W.look({ ...bad, damaged: [] }).line, "Some of Hades II's installer files don't match their checksums. Remove Hades II and add it again with a fresh copy.");
+  assert.equal(W.canStart(bad, { streaming: true }), false, 'the hook says damaged');
+  assert.equal(W.verifyAt(bad), 'card');
+  assert.equal(W.checkedText(bad), "fg-02.bin doesn't match");
+  assert.equal(W.checkedText({ ...bad, damaged: ['a', 'b'] }), "a, b don't match");
+  assert.equal(W.checkedText({ ...bad, damaged: ['a', 'b', 'c', 'd', 'e'] }), "a, b, c and 2 more don't match");
+  assert.equal(W.checkedText({ ...bad, damaged: [] }), "Some don't match");
+  assert.deepEqual(W.rowLine({ apps: [bad] }), ['1 app · 1 needs attention', 'cold']);
+  // Installed already: the game plays; damaged files only keep the installer from running again.
+  const played = { ...bad, phase: 'play', target: 'pfx/drive_c/Games/Hades II/Hades2.exe' };
+  assert.deepEqual([W.look(played).fault, W.look(played).plain], [false, 'Ready to play']);
+  assert.equal(W.canStart(played, { streaming: true }), true);
+  assert.equal(W.canReinstall(played), false);
+  assert.equal(W.canReinstall({ ...played, checked: 'ok' }), true);
+  assert.equal(W.verifyAt(played), 'details');
+  // Checks out: said in Details, where it can be checked again.
+  assert.equal(W.checkedText(x), 'Files check out');
+  assert.equal(W.verifyAt(x), 'details');
+  assert.equal(W.canStart(x, { streaming: true }), true);
+  assert.equal(W.look(x).line, 'Start Hades II in Steam to run its installer in your stream.');
+  // Due (cut short, or from before checks): no install run, Check files again on the card.
+  const due = { ...x, checked: '' };
+  assert.deepEqual([W.look(due).plain, W.look(due).line], ['Ready to install', "VaporOS checks Hades II's files before its installer runs."]);
+  assert.equal(W.canStart(due, { streaming: true }), false);
+  assert.equal(W.verifyAt(due), 'card');
+  // Unchecked with a list among its files (a check that failed), or an installer in an archive
+  // (its lists sit in files/setup/): Check files again in Details. No list: nothing to say or
+  // check again; a document from before checks neither.
+  const failed = { ...x, checked: 'unchecked' };
+  assert.deepEqual([W.checkedText(failed), W.verifyAt(failed)], ['Not checked', 'details']);
+  assert.equal(W.verifyAt({ ...failed, phase: 'play' }), 'details');
+  const arch = app({ source: 'installer-archive', files: [{ path: 'game.zip', size: GB, received: GB }], checked: 'unchecked' });
+  assert.deepEqual([W.checkedText(arch), W.verifyAt(arch)], ['Not checked', 'details']);
+  const plain = { ...x, checked: 'unchecked', files: [{ path: 'setup.exe', size: 1, received: 1 }] };
+  assert.deepEqual([W.checkedText(plain), W.verifyAt(plain)], ['', '']);
+  assert.equal(W.verifyAt({ ...plain, files: [{ path: 'a/b/c/list.md5', size: 1, received: 1 }] }), '', 'too deep');
+  assert.equal(W.verifyAt({ ...plain, files: [{ path: 'MD5/LIST.MD5', size: 2 << 20, received: 2 << 20 }] }), '', 'too large');
+  assert.equal(W.verifyAt({ ...plain, files: [{ path: 'a/b/LIST.MD5', size: 300, received: 300 }] }), 'details');
+  assert.equal(W.canStart(app(), { streaming: true }), true, 'no checked field: never due');
+  assert.equal(W.verifyAt(app()), '');
+  // The box refuses the check of a portable app, one that runs, or whose installer's drive is away.
+  assert.equal(W.verifyAt(app({ source: 'exe', phase: 'play', checked: '' })), '');
+  assert.equal(W.verifyAt({ ...x, running: true }), '');
+  assert.equal(W.verifyAt({ ...x, files_disk: '/var/mnt/USB', files_drive: { label: 'USB', connected: false } }), '');
+  assert.equal(W.verifyAt({ ...x, state: 'receiving' }), '');
+  // Away beats damaged: the drive comes first.
+  assert.equal(W.look({ ...bad, drive: { label: 'SATA1TB', connected: false } }).plain, 'Drive not connected');
+});

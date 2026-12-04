@@ -39,6 +39,7 @@ type svcBox struct {
 	scan      func(args []string) ([]byte, error)
 	unpack    func(args []string, progress func([]byte)) ([]byte, error)
 	check     func(args []string) ([]byte, error)
+	verify    func(ctx context.Context, args []string, progress func([]byte)) ([]byte, error)
 	syncs     []string
 	launched  []string
 	restarts  int
@@ -85,9 +86,11 @@ func newSvcBox(t *testing.T) *svcBox {
 	s.run = func(ctx context.Context, args []string, progress func([]byte)) ([]byte, error) {
 		b.mu.Lock()
 		b.jobs = append(b.jobs, slices.Clone(args))
-		scan, unpack, check := b.scan, b.unpack, b.check
+		scan, unpack, check, verify := b.scan, b.unpack, b.check, b.verify
 		b.mu.Unlock()
 		switch {
+		case args[0] == "verify" && verify != nil:
+			return verify(ctx, args, progress)
 		case args[0] == "purge":
 			return []byte("{}\n"), os.RemoveAll(args[2])
 		case args[0] == "unpack" && unpack != nil:
@@ -250,7 +253,7 @@ func TestAddInstallerUploadFinish(t *testing.T) {
 		t.Errorf("Busy() = %v %q", busy, why)
 	}
 	b.want(b.do("POST", "/apps/"+x.ID+"/finish", map[string]any{}), 200, &x)
-	if x.State != StateReady || x.Phase != PhaseInstall || x.Received != 25 || x.Job != nil || x.Used != 25 {
+	if x.State != StateReady || x.Phase != PhaseInstall || x.Received != 25 || x.Job != nil || x.Used != 25 || x.Checked != CheckedUnchecked {
 		t.Fatalf("finished %+v", x)
 	}
 	b.settle()
@@ -1187,8 +1190,10 @@ func installerArchiveBox(t *testing.T, out string) (*svcBox, DocApp) {
 		t.Fatalf("added %+v", x)
 	}
 	root := b.load().Find(x.ID).Root()
+	answered := make(chan struct{}) // finish's answer comes first
 	b.mu.Lock()
 	b.unpack = func(args []string, _ func([]byte)) ([]byte, error) {
+		<-answered
 		if strings.Contains(out, "refused") {
 			return []byte(out), errors.New("exit status 1")
 		}
@@ -1198,6 +1203,7 @@ func installerArchiveBox(t *testing.T, out string) (*svcBox, DocApp) {
 	b.mu.Unlock()
 	b.want(b.do("PUT", "/apps/"+x.ID+"/files/0?offset=0", []byte("iso")), 200, nil)
 	b.want(b.do("POST", "/apps/"+x.ID+"/finish", map[string]any{}), 200, &x)
+	close(answered)
 	if x.State != StateUnpacking {
 		t.Fatalf("finish answered %+v", x)
 	}
@@ -1267,18 +1273,22 @@ func TestInstallerArchiveResume(t *testing.T) {
 		b.mu.Lock()
 		b.jobs = append(b.jobs, slices.Clone(args))
 		b.mu.Unlock()
-		if args[0] != "installers" {
-			return nil, fmt.Errorf("ran %q", args)
+		switch args[0] {
+		case "installers":
+			return []byte(`{"bytes":9,"installers":["setup/setup.exe"]}`), nil
+		case "verify":
+			return []byte(`{"checked":"ok","damaged":[],"files":1,"bytes":9}`), nil
 		}
-		return []byte(`{"bytes":9,"installers":["setup/setup.exe"]}`), nil
+		return nil, fmt.Errorf("ran %q", args)
 	}
 	b.s.resume()
 	b.settle()
 	jobs := b.jobList()
-	if len(jobs) != 1 || !slices.Equal(jobs[0], []string{"installers", "--files-root", a.FilesRoot()}) {
+	if len(jobs) != 2 || !slices.Equal(jobs[0], []string{"installers", "--files-root", a.FilesRoot()}) ||
+		!slices.Equal(jobs[1], []string{"verify", "--files-root", a.FilesRoot()}) {
 		t.Fatalf("jobs %q", jobs)
 	}
-	if a = b.load().Find(x.ID); a.State != StateReady || a.Installer != "setup/setup.exe" || a.Used != 9 {
+	if a = b.load().Find(x.ID); a.State != StateReady || a.Installer != "setup/setup.exe" || a.Used != 9 || a.Checked != CheckedOK {
 		t.Fatalf("resumed %+v", a)
 	}
 }

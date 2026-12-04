@@ -31,7 +31,10 @@ import (
 //
 // While the dev server runs, time moves an app on: a finished archive
 // unpacks in five steps of appTick and is then scanned (an installer's
-// archive is then ready to install from setup/setup.exe), a finished
+// archive is then ready to install from setup/setup.exe, its files
+// unchecked: it holds no MD5 list), a finished installer with an .md5
+// file among its files is checked in appVerifySteps steps of at most
+// appVerifyStep bytes (and checks out), a finished
 // program or folder is scanned, a tile started in the stream runs (an
 // installer for appInstallRun, then the scan of what it installed finds
 // one Start menu entry and the app plays; a program for appPlayRun), and
@@ -42,12 +45,14 @@ import (
 // app's chunks answer 410 until the box restarts.
 
 const (
-	appTick       = 400 * time.Millisecond
-	appInstallRun = 2 * time.Second
-	appPlayRun    = 4 * time.Second
-	appRestart    = 1200 * time.Millisecond
-	appUnpackStep = 5 // steps of an unpack
-	appMaxChunk   = 16 << 20
+	appTick        = 400 * time.Millisecond
+	appInstallRun  = 2 * time.Second
+	appPlayRun     = 4 * time.Second
+	appRestart     = 1200 * time.Millisecond
+	appUnpackStep  = 5       // steps of an unpack
+	appVerifySteps = 3       // steps of a check of the files
+	appVerifyStep  = 2 << 30 // bytes a step checks at most, so a preset's large check can be read
+	appMaxChunk    = 16 << 20
 )
 
 func (f *devFake) appsRoutes(add fakeAdder) {
@@ -62,6 +67,7 @@ func (f *devFake) appsRoutes(add fakeAdder) {
 	add("POST", "/apps/{id}/finish", api.Authed, f.appFinish)
 	add("PUT", "/apps/{id}", api.Authed, f.appChange)
 	add("POST", "/apps/{id}/scan", api.Authed, f.appScan)
+	add("POST", "/apps/{id}/verify", api.Authed, f.appVerify)
 	add("POST", "/apps/{id}/start", api.Authed, f.appStart)
 	add("POST", "/apps/{id}/readd", api.Authed, f.appReadd)
 	add("DELETE", "/apps/{id}", api.Authed, f.appRemove)
@@ -229,7 +235,8 @@ func (f *devFake) appAdd(w http.ResponseWriter, r *http.Request) any {
 		"drive":      map[string]any{"label": asStr(place["label"]), "connected": true},
 		"files_disk": filesDisk, "files_drive": map[string]any{"label": asStr(filesPlace["label"]), "connected": true},
 		"state": userapps.StateReceiving, "phase": phase, "error": "", "files": list, "bytes": total, "received": 0.0,
-		"installer": inst, "installers": stringsAny(installers), "target": "", "workdir": "", "args": []any{},
+		"installer": inst, "installers": stringsAny(installers), "checked": "", "damaged": []any{},
+		"target": "", "workdir": "", "args": []any{},
 		"candidates": []any{}, "used": 0.0,
 		"steam": map[string]any{"status": userapps.SteamPending}, "running": false, "job": nil,
 	}
@@ -324,6 +331,54 @@ func (f *devFake) appFinish(w http.ResponseWriter, r *http.Request) any {
 	case !userapps.Installs(src):
 		x["job"] = map[string]any{"kind": "scan"}
 		f.appLaterLocked("scan", id, appTick)
+	case userapps.HasChecksums(appFiles(x)):
+		x["checked"], x["damaged"] = "", []any{}
+		f.appVerifyLocked(x)
+	default:
+		x["checked"], x["damaged"] = userapps.CheckedUnchecked, []any{}
+	}
+	f.appsChangedLocked()
+	return x
+}
+
+// appFiles are x's files as the record holds them.
+func appFiles(x map[string]any) []userapps.File {
+	var files []userapps.File
+	for _, v := range asList(x["files"]) {
+		m := asObj(v)
+		files = append(files, userapps.File{Path: asStr(m["path"]), Size: int64(asNum(m["size"]))})
+	}
+	return files
+}
+
+// appVerifyLocked starts the check of x's files.
+func (f *devFake) appVerifyLocked(x map[string]any) {
+	x["job"] = map[string]any{"kind": "verify", "bytes": 0.0, "total": asNum(x["bytes"])}
+	f.appLaterLocked("verify", asStr(x["id"]), appTick)
+}
+
+// appVerify is "Check files again" (userapps.Service.Verify).
+func (f *devFake) appVerify(w http.ResponseWriter, r *http.Request) any {
+	x := f.appLocked(r.PathValue("id"))
+	switch {
+	case x == nil:
+		return appMissing(w)
+	case !appInstalls(x):
+		return refused(w, http.StatusBadRequest, asStr(x["name"])+" has no installer to check")
+	case x["state"] != userapps.StateReady:
+		return appRefuse(http.StatusConflict, "not-ready")
+	case x["running"] == true:
+		return appRefuse(http.StatusConflict, "running")
+	case asObj(appFilesDrive(x))["connected"] != true:
+		return appRefuse(http.StatusConflict, "drive-not-connected")
+	case appBusy(x):
+		return appRefuse(http.StatusConflict, "busy")
+	}
+	x["checked"], x["damaged"] = "", []any{}
+	if userapps.HasChecksums(appFiles(x)) || x["source"] == userapps.SourceInstallerArchive {
+		f.appVerifyLocked(x)
+	} else {
+		x["checked"] = userapps.CheckedUnchecked
 	}
 	f.appsChangedLocked()
 	return x
@@ -423,6 +478,10 @@ func (f *devFake) appChange(w http.ResponseWriter, r *http.Request) any {
 	}
 	for k, v := range y {
 		x[k] = v
+	}
+	if x["phase"] == userapps.PhaseInstall && x["state"] == userapps.StateReady && x["checked"] == "" && installs {
+		// An app added before checks runs its installer again: checked first.
+		f.appVerifyLocked(x)
 	}
 	f.appsChangedLocked()
 	return x
@@ -525,7 +584,7 @@ func (f *devFake) appRemove(w http.ResponseWriter, r *http.Request) any {
 		return appMissing(w)
 	case x["running"] == true:
 		return appRefuse(http.StatusConflict, "running")
-	case appBusy(x):
+	case appBusy(x) && asObj(x["job"])["kind"] != "verify": // a removal stops a check
 		return appRefuse(http.StatusConflict, "busy")
 	}
 	doc := f.doc("apps")
@@ -623,6 +682,7 @@ func (f *devFake) appStepLocked(kind, id string) {
 			// An installer's archive: ready to install, nothing scanned.
 			x["state"], x["job"], x["used"] = userapps.StateReady, nil, 2*asNum(x["bytes"])
 			x["installers"], x["installer"] = []any{appSetupInstaller}, appSetupInstaller
+			x["checked"], x["damaged"] = userapps.CheckedUnchecked, []any{}
 		case done >= total:
 			x["state"], x["job"] = userapps.StateReady, map[string]any{"kind": "scan"}
 			f.appLaterLocked("scan", id, appTick)
@@ -657,6 +717,22 @@ func (f *devFake) appStepLocked(kind, id string) {
 		} else if x["target"] == "" {
 			appAutoPick(x, cands, false)
 		}
+	case "verify":
+		if job["kind"] != "verify" {
+			return
+		}
+		total := asNum(job["total"])
+		done := math.Min(total, asNum(job["bytes"])+math.Min(math.Ceil(total/appVerifySteps), appVerifyStep))
+		if done < total {
+			x["job"] = map[string]any{"kind": "verify", "bytes": done, "total": total}
+			f.appLaterLocked("verify", id, appTick)
+			break
+		}
+		x["job"], x["damaged"] = nil, []any{}
+		x["checked"] = userapps.CheckedUnchecked
+		if userapps.HasChecksums(appFiles(x)) {
+			x["checked"] = userapps.CheckedOK
+		}
 	case "run-end":
 		if x["running"] != true {
 			return
@@ -682,6 +758,8 @@ func (f *devFake) resumeAppsLocked() {
 			f.appLaterLocked("unpack", id, appTick)
 		case asObj(x["job"])["kind"] == "scan":
 			f.appLaterLocked("scan", id, appTick)
+		case asObj(x["job"])["kind"] == "verify":
+			f.appLaterLocked("verify", id, appTick)
 		case x["running"] == true:
 			f.appRunLocked(x)
 		}

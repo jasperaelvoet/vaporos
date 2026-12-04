@@ -98,6 +98,9 @@ func (helper) LaunchHook(ctx context.Context, l *extensions.Launch) error {
 			// below /var/mnt only through this.
 			l.Env = addMount(l.Env, path.Join(a.FilesRoot(), filesDir))
 		}
+		// Proton's log of the run, to tell over ssh why a setup failed.
+		l.Env = setEnv(l.Env, "PROTON_LOG", "1")
+		l.Env = setEnv(l.Env, "PROTON_LOG_DIR", path.Join(root, ".vaporos"))
 	} else if with, l.Dir, err = playRun(a, root); err != nil {
 		return err
 	}
@@ -107,6 +110,13 @@ func (helper) LaunchHook(ctx context.Context, l *extensions.Launch) error {
 	// Star Citizen's.
 	l.Env = setEnv(l.Env, "GAMESCOPE_WSI_FORCE_BYPASS", "1")
 	l.Argv = slices.Concat(l.Argv[:at], with, l.Argv[at+1:])
+	if a.Phase == PhaseInstall {
+		// Last: its pid is this process's, which the run's command
+		// replaces once the dispatcher execs it.
+		if err := startClsFix(root); err != nil {
+			log.Printf("apps: %s: starting vos apps cls-fix: %v", a.ID, err)
+		}
+	}
 	return nil
 }
 
@@ -204,6 +214,12 @@ func installRun(a *App, root string) ([]string, string, error) {
 		if err := reachFiles(a); err != nil {
 			return nil, "", err
 		}
+	}
+	switch a.Checked {
+	case CheckedDamaged:
+		return nil, "", refusal(CodeDamaged, "%s's files do not match their checksums: %s", a.ID, strings.Join(a.Damaged, ", "))
+	case CheckedNone:
+		return nil, "", refusal(CodeVerifying, "%s's files have not been checked yet", a.ID)
 	}
 	p, err := a.Place()
 	if err != nil {

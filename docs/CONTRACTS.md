@@ -47,7 +47,7 @@ multi-call:
 | `vos ext coolercontrol prepare` / `fans snapshot` / `fans restore` | the steps of the CoolerControl extension's `coolercontrold.service`, as root (see Extensions, CoolerControl): exit 0, 1 on failure (a failed `prepare` stops the start), 2 on bad arguments |
 | `vos ext star-citizen fetch-installer --prefix DIR` | as `vapor` (it refuses as root), run by the star-citizen helper's install: downloads the RSI Launcher's installer that the publisher's `latest.yml` names into `DIR/installer/`, resuming and checking it, and prints `{"installer","version"}` (see Extensions, Star Citizen). DIR must be the prefix `state.json` records for a setup (not marked `removed`), its files in reach. When it refuses, the detail goes to stderr and then one line to stdout, `{"refused":"<code>"}` with one of its codes, which Install shows as that code's sentence; nothing else it prints reaches the card. Exit 0, 1 on failure, 2 on bad arguments |
 | `vos ext truckersmp sync\|mp ets2\|ats\|handoff ets2\|ats ID NONCE\|setup\|copy-profiles` | TruckersMP's own commands, as `vapor` only (exit 2 as root or on bad arguments; see Extensions, TruckersMP): `sync` brings the mod's files up to date and prints `{"bytes":N,"total":N}` lines (`total` 0 while the whole size is not known; exit 3 while another sync runs, 4 when the version API does not vouch for a wanted game's core library, 5 when the files do not fit, after a `{"short":N}` line); `mp` starts multiplayer through Steam; `handoff` is what `mp` runs in the transient unit; `setup` copies the injector into the home data area; `copy-profiles` copies the Linux builds' profiles into the Proton prefixes. Exit 0, or 1 with the reason as the last line on stderr |
-| `vos apps unpack --files-root R --archive=REL` / `installers --files-root R` / `scan --root R [--check REL]` / `purge --dir D` / `bsdtar` | Apps' own commands, as `vapor` only (exit 2 as root or on bad arguments), which vosd runs through `sysd.GamerCommand` (`sysd.AsGamer`'s `runuser`) so that root never reads an archive, a `.lnk` or a prefix's tree (see Apps). R must be the files root (`unpack`, `installers`) or the root (`scan`) of an app apps.json records, REL is given in the `--archive=REL` form only, and D a trash folder (`.trash-<id>-<n>`) in a place's `apps/` folder, on a drive that is connected (as Apps, *Places*, judges it; each command judges the place it matched). `unpack` unpacks the archive `R/files/REL` (Apps, *Unpack*), with `{"bytes":N,"total":N}` progress lines on stderr (`total` 0 when only the bytes written are known), and prints `{"bytes":N}`, with `"installers":[…]` for an `installer-archive` app; `installers` lists an `installer-archive` app's `files/setup/` again and prints `{"bytes":N,"installers":[…]}`; `scan` prints `{"candidates":[…],"used":N}` (Apps, *Scan*; each candidate with `"new":true` when it, or its `.lnk`, was modified after `.vaporos/installing`, which vosd's pick goes by and does not record), with `--check` only `{"candidate":{…}}` for the one program REL, which a person typed; `purge` deletes D (`rm -rf --one-file-system`, done in Go on descriptors) and prints `{}`, also when D is gone already; `bsdtar [--zip]` is `unpack`'s sandboxed re-exec (`/proc/self/exe apps bsdtar`, the archive as fd 3; Apps, *Unpack*), which only `unpack` runs, writes nothing to stderr and execs `/usr/bin/bsdtar` (exit 125 when its sandbox cannot be set up). When one refuses, it writes the detail to stderr and then `{"refused":"<code>"}` to stdout, one of its codes: `drive-not-connected` or `files-missing` (the place's judgement; `purge` only checks that the drive is mounted at its folder), `unpack`'s `bad-archive`, `udf-disc`, `multi-part`, `no-space` and `unpack-failed`, `installers`' `unpack-failed`, `scan`'s `scan-failed` and `--check`'s `not-a-program`, and `purge`'s `purge-failed`. Exit 0, 1 when it refuses or fails |
+| `vos apps unpack --files-root R --archive=REL` / `installers --files-root R` / `verify --files-root R` / `scan --root R [--check REL]` / `cls-fix --root R --watch PID` / `purge --dir D` / `bsdtar` | Apps' own commands, as `vapor` only (exit 2 as root or on bad arguments), which vosd runs through `sysd.GamerCommand` (`sysd.AsGamer`'s `runuser`) so that root never reads an archive, a `.lnk` or a prefix's tree (see Apps). R must be the files root (`unpack`, `installers`, `verify`) or the root (`scan`, `cls-fix`) of an app apps.json records, REL is given in the `--archive=REL` form only, and D a trash folder (`.trash-<id>-<n>`) in a place's `apps/` folder, on a drive that is connected (as Apps, *Places*, judges it; each command judges the place it matched). `unpack` unpacks the archive `R/files/REL` (Apps, *Unpack*), with `{"bytes":N,"total":N}` progress lines on stderr (`total` 0 when only the bytes written are known), and prints `{"bytes":N}`, with `"installers":[…]` for an `installer-archive` app; `installers` lists an `installer-archive` app's `files/setup/` again and prints `{"bytes":N,"installers":[…]}`; `verify` checks an installing app's files against the MD5 lists among them (Apps, *Checking the files*), with `{"bytes":N,"total":N}` progress lines on stderr, and prints `{"checked":"ok|damaged|unchecked","damaged":[…],"files":N,"bytes":N}`; `cls-fix` is an install run's watcher (Apps, *Launch hook*, FitGirl's CLS helpers), which the launch hook starts detached, which prints nothing, appends to `R/.vaporos/install.log` and exits 0 once PID is gone (or after 12 hours); `scan` prints `{"candidates":[…],"used":N}` (Apps, *Scan*; each candidate with `"new":true` when it, or its `.lnk`, was modified after `.vaporos/installing`, which vosd's pick goes by and does not record), with `--check` only `{"candidate":{…}}` for the one program REL, which a person typed; `purge` deletes D (`rm -rf --one-file-system`, done in Go on descriptors) and prints `{}`, also when D is gone already; `bsdtar [--zip]` is `unpack`'s sandboxed re-exec (`/proc/self/exe apps bsdtar`, the archive as fd 3; Apps, *Unpack*), which only `unpack` runs, writes nothing to stderr and execs `/usr/bin/bsdtar` (exit 125 when its sandbox cannot be set up). When one refuses, it writes the detail to stderr and then `{"refused":"<code>"}` to stdout, one of its codes: `drive-not-connected` or `files-missing` (the place's judgement; `purge` only checks that the drive is mounted at its folder), `unpack`'s `bad-archive`, `udf-disc`, `multi-part`, `no-space` and `unpack-failed`, `installers`' `unpack-failed`, `verify`'s `verify-failed`, `scan`'s `scan-failed` and `--check`'s `not-a-program`, and `purge`'s `purge-failed`. Exit 0, 1 when it refuses or fails |
 | `vos index IMAGE` | writes `IMAGE.idx`, the block index of a root image (the build runs it; see "Block index") |
 | `vos steam prepare [--unwrap]` | as `vapor`, before every start of Steam and after every stop (`vos-gamescope.service`), and from vosd when `dispatcher` turns false and that unit is down or stops within 30 s: brings Steam's files in line with `/var/lib/vos/ext/steam.json` (compatibility tools, launch options through `vos ext launch`, shortcuts and their art, branches) within 5 s; `--unwrap` takes the dispatcher and VaporOS's compatibility tools back out, which vosd runs right before a restart or power off of its own whose next start goes back to a VaporOS built before extensions (see Extensions, Steam, Going back). Does nothing as root; exit 0, 2 on bad arguments |
 | `vos-generator` (argv[0], systemd generator symlink) | mount units and SSH from config.json; wants for the services of mounted extensions and the trial drop-in (see Units) |
@@ -108,7 +108,7 @@ Tests override these through the package variables in `internal/config`.
 
 - `vapor` (uid/gid 1000) is created by sysusers. It is in groups `input render video seat audio`, has no password, lingers, and its home is `/var/home/vapor`. It runs gamescope, Steam, Sunshine and PipeWire as user units.
 - `vosd` (root) reads and writes under `/var/home/vapor` and `/run/user/1000` only through `internal/gamerfs`: no symlink is followed in any component, every step is relative to a directory descriptor, and only regular files are read (bounded, non-blocking). The same holds in an app's root on a game drive (see Apps), reached from the drive's mount point. An upload's chunks are written in place through `gamerfs.OpenWriteAt(root, rel, perm, uid, gid)`: it opens the file `O_WRONLY|O_CREAT|O_NOFOLLOW` beneath root (the directories walked as descriptors and made as uid's when missing, 0700 unless the caller names a mode; with `gamerfs.NoMkdir()` a missing directory is an error instead, as for an upload's chunks, so a drive unmounted between the place's judgement and the write never gets folders in its empty mount point), sets uid, gid and perm through the descriptor when it created the file, and refuses a file that is not regular, has more than one link or is not uid's; it never truncates on open, so writes go to the offset the caller gives.
-- Archives, `.lnk` files and the trees inside Proton prefixes are read only as `vapor` (`vos apps unpack`, `installers`, `scan` and `purge`, through `sysd.GamerCommand`; see Apps), and libarchive reads an archive only in `vos apps bsdtar`, as `vapor` too, with no_new_privs, Landlock, a seccomp filter and resource limits (Apps, *Unpack*): in an app's roots vosd as root makes the folders, writes the uploads, `.vaporos/start` and the marker, moves the root into the trash, and looks at nothing but whether the root is a directory reached without a symlink (`gamerfs.StatDir`, which reads no entries), the marker, and the sizes and modification times of the uploads and of `.vaporos/installing`, all through gamerfs.
+- Archives, `.lnk` files and the trees inside Proton prefixes are read only as `vapor` (`vos apps unpack`, `installers`, `verify`, `scan` and `purge`, through `sysd.GamerCommand`, and `cls-fix`, which the launch hook starts as `vapor`; see Apps), and libarchive reads an archive only in `vos apps bsdtar`, as `vapor` too, with no_new_privs, Landlock, a seccomp filter and resource limits (Apps, *Unpack*): in an app's roots vosd as root makes the folders, writes the uploads, `.vaporos/start` and the marker, moves the root into the trash, and looks at nothing but whether the root is a directory reached without a symlink (`gamerfs.StatDir`, which reads no entries), the marker, and the sizes and modification times of the uploads and of `.vaporos/installing`, all through gamerfs.
 - `root` is locked.
 - The web admin is `admin`, with the password in `auth.json` only (not a Unix account). Passwords are 8–1024 characters (`auth.ValidatePassword`), everywhere a password is set.
 - Debug images (`image.json.debug=true`) autologin root on the ttyS0 serial console. Release images have no gettys at all.
@@ -2092,7 +2092,7 @@ most 1 MiB, schema 1, unknown fields rejected):
  "apps":[{"id":"aq3x7kd2mwp","key":"aq3x7kd2mwp-1","name":"Heroes of Might and Magic 3","kind":"windows",
           "source":"installer","disk":"/var","uuid":"","files_disk":"/var/mnt/SATA1TB","files_uuid":"<fs uuid>",
           "files":[{"path":"setup_heroes_3_(12345).exe","size":1234567},{"path":"setup_heroes_3_(12345)-1.bin","size":987654321}],
-          "installer":"setup_heroes_3_(12345).exe","installers":["setup_heroes_3_(12345).exe"],
+          "installer":"setup_heroes_3_(12345).exe","installers":["setup_heroes_3_(12345).exe"],"checked":"unchecked","damaged":[],
           "state":"ready","error":"","phase":"play",
           "target":"pfx/drive_c/GOG Games/HoMM 3 Complete/HEROES3.exe","workdir":"pfx/drive_c/GOG Games/HoMM 3 Complete","args":[],
           "candidates":[{"target":"…","workdir":"…","args":[],"label":"Heroes of Might and Magic 3","from":"start-menu"}],
@@ -2112,7 +2112,7 @@ most 1 MiB, schema 1, unknown fields rejected):
 - `name`: trimmed, 1–60 characters and at most 128 bytes of valid UTF-8, no
   control characters (prepare takes a shortcut name of up to 128 bytes).
 - `kind`: `windows`, the only kind.
-- `source`, `files`, `installer`, `installers`: see *Files*.
+- `source`, `files`, `installer`, `installers`: see *Files*; `checked`, `damaged`: see *Checking the files*.
 - `disk`, `uuid`, `files_disk`, `files_uuid`: see *Places*.
 - `state`: `receiving` (files still to come), `unpacking` (an archive is
   being unpacked), `ready`, or `failed` (the unpack failed, or found no
@@ -2150,8 +2150,9 @@ An app the first apps release wrote (schema 1 too, without `files_disk`,
 `files_uuid`, `installers` and `files_used`) is read with their defaults:
 `files_disk` and `files_uuid` its `disk` and `uuid`, source `zip` as
 `archive`, an `installer` app's `installers` ranked from its files (*Files*)
-with its `installer` first, `files_used` 0; the next write saves the new
-shape.
+with its `installer` first, `files_used` 0; one without `checked` and
+`damaged` (before *Checking the files*) with `""` and `[]`. The next write
+saves the new shape.
 
 A missing file is no app. A file that cannot be read or parsed is left as it
 is: vosd lists no app, changes nothing, keeps `apps` out of `complete` (so
@@ -2246,6 +2247,8 @@ of an add and removal both.
 | `.vaporos/start` | zero bytes, written by vosd when the app is added: the target of the Steam shortcut, which the launch hook always replaces |
 | `.vaporos/run.bat`, `.vaporos/vaporos.reg` | the install run's batch and registry files (the launch hook writes them) |
 | `.vaporos/installing` | touched by the launch hook at each install run; its modification time starts the end-of-install watch |
+| `.vaporos/install.log` | an install run's notes: a line per FitGirl CLS helper `vos apps cls-fix` patched, or could not (at most 64 KiB, then nothing more is written; see *Launch hook*) |
+| `.vaporos/steam-<SteamGameId>.log` | Proton's log of the last install run (`PROTON_LOG`, see *Launch hook*), replaced by the next; vosd never reads it, it is there to tell over ssh why a setup failed |
 | `.vaporos-drive` | the marker, on a game drive |
 
 A removed app's root is moved to `.trash-<id>-<unix nanoseconds>` beside it,
@@ -2312,9 +2315,10 @@ connected, or whose files' times cannot be read, is kept until they can.
 POST `/apps/{id}/finish`, once every file is complete at its path (else 409
 `{"reason":"incomplete"}`, or the files place's `drive-not-connected` or
 `files-missing`), sets `used` (a split app's `files_used`) to the uploads'
-bytes and makes an `installer` app `ready` in phase `install`, scans an
-`.exe` or a folder (`ready`, *Scan*) and unpacks an archive (`unpacking`,
-then *Unpack*, then *Scan* for `archive`).
+bytes and makes an `installer` app `ready` in phase `install` (and checks
+its files, *Checking the files*), scans an `.exe` or a folder (`ready`,
+*Scan*) and unpacks an archive (`unpacking`, then *Unpack*, then *Scan*
+for `archive`, or *Checking the files* for `installer-archive`).
 
 **Unpack** (`vos apps unpack --files-root R --archive=REL`, as `vapor`,
 within 30 minutes plus a minute per started GB of the archive, at most 12
@@ -2414,9 +2418,70 @@ lists `files/setup/` again (regular files, no symlink followed, at most 8
 components and 100 000 entries). vosd keeps from either list only the
 installers the rules of *Files* take, ranked and capped: an
 `installer-archive` app is then `ready` in phase `install` with the first
-as `installer`, or `failed` with `no-installer` when none is left; `used`
+as `installer` (and its files are checked, *Checking the files*), or
+`failed` with `no-installer` when none is left; `used`
 (a split app's `files_used`) becomes the bytes written, and an `archive`
 app is `ready` and scanned (*Scan*).
+
+**Checking the files** (`vos apps verify --files-root R`, as `vapor`,
+within 2 hours plus a minute per started GB of the files, at most 24 hours:
+the uploads' bytes, or for `installer-archive` the larger of those and the
+bytes the unpack wrote). An installing app's files may carry MD5 lists, as
+FitGirl's repacks do (`MD5/fitgirl-bins.md5`), so a part that a download or
+a copy damaged is found before its setup fails half way. The command first
+sets its `oom_score_adj` to 1000, nice 19 and the idle I/O class, so it never
+slows a game. A list is a regular file named `*.md5` (case aside, not
+starting with a dot, at most 1 MiB, no symlink followed) in `files/` or at
+most 2 folders below it, at most 16 of them. Each line is `<32 hex digits>
+*<path>` or `<32 hex digits>  <path>` (a CRLF, a UTF-8 BOM at the list's
+start and trailing spaces dropped); blank lines, lines starting with `;` or
+`#` and any other line are skipped. `<path>` is relative to the list's
+folder, `\` or `/` separating folders, `..` taking a folder back but never
+above `files/` (a line that would is skipped), each component found as it is
+or else the one match case aside (as *Scan* finds names), no symlink
+followed. A listed file that is not there, or not a regular file, is skipped
+(a repack's optional parts may be left out); a file listed twice counts once,
+by its first line; at most 100 000 files. Up to 4 files are hashed at once,
+with `{"bytes":N,"total":N}` progress lines on stderr at most once a second.
+A file that cannot be read counts as damaged, unless the files place's
+judgement fails once the files are hashed (judged again a moment later
+when it still holds): then it refuses that `drive-not-connected` or
+`files-missing` (a drive lost during the check), as *Unpack* does. It prints `checked` `ok` (every
+file it hashed matched), `damaged` with `damaged` the paths that did not,
+relative to `files/` and spelled as on the disk (sorted, at most 50), or
+`unchecked` (no list, or no listed file there), and the `files` and `bytes`
+it hashed. It refuses `verify-failed` for anything else (the time limit
+included), and the files place's `drive-not-connected` or `files-missing`.
+
+vosd records `checked`: `""` (never checked), `ok`, `damaged` or
+`unchecked`, and `damaged`: the paths, each following the rule of *Files*,
+at most 50 and 16 KiB as JSON (`[]` unless `damaged`); only an installing
+app is ever checked, a portable one keeps `""` and `[]`. It runs the check:
+at finish of an `installer` app whose files hold a `.md5` file (case aside,
+at most 1 MiB, at most 2 folders deep; one without is `unchecked` at once,
+without the command); once an `installer-archive` app's unpack made it
+`ready` (the command finds the lists in `files/setup/`); on POST
+`/apps/{id}/verify` (*Check files again*, after a file was replaced over
+ssh, say), which sets `checked` to `""` and `damaged` to `[]` first (for an
+`installer` app whose files hold no `.md5` file, `checked` is `unchecked`
+at once instead, without a job or the command); and at
+vosd's start and whenever the connected drives change, for each `ready`
+installing app in phase `install` whose `checked` is `""` (a check cut
+short, or an app added before checks existed), as after a PUT
+`/apps/{id}` that puts such an app in phase `install`. While it runs, the app's
+`job` is `{"kind":"verify","bytes","total"}`. A check that fails
+(`verify-failed`, or an answer vosd cannot take) records `unchecked`; one
+that vosd's stop, a removal or the files place's judgement cut short
+records nothing and runs again. In phase `install` the launch hook refuses
+`damaged` while `checked` is `damaged`, and `verifying` while it is `""`
+(*Launch hook*); the card names the first damaged file and asks the person
+to remove the app and add it again with a fresh copy. The page offers
+*Check files again* on the card for `damaged` and, in phase `install`,
+while `checked` is `""`, and in Details for any other checked state except
+`unchecked`; an app recorded `unchecked` offers it in Details only when a
+check could find a list (an `installer-archive` app, whose lists sit in
+`files/setup/`, or an `installer` app whose files hold a `.md5` file), so a
+check that failed can run again.
 
 **Scan** (`vos apps scan`, as `vapor`, within 60 s, at most 20 000 entries
 looked at, 12 folders deep below each source, never following a symlink;
@@ -2539,7 +2604,9 @@ and the key):
    end-of-install watch's own condition) it refuses `setting-up`, so a
    start right after an installer ends never runs it again. For a split
    app the files place is judged too: `installer-not-connected` or
-   `installer-missing`. Less free space in the app place than its reserve
+   `installer-missing`. Then `checked` (*Checking the files*): `damaged`
+   refuses `damaged`, and `""` refuses `verifying` (the check runs, or
+   waits for vosd's start or the drive). Less free space in the app place than its reserve
    plus the uploads' bytes is `no-space`. A files root that breaks the
    root's pattern, or an installer path that breaks the installer rule, is
    `hook-failed`; an installer that is not a regular file reached without
@@ -2563,7 +2630,46 @@ and the key):
    For a split app it adds `<files root>/files` to `STEAM_COMPAT_MOUNTS`
    (`:`-separated, empty elements dropped, never twice), so
    pressure-vessel's container shares that drive (its defaults name
-   `/mnt`, not `/var/mnt`); phase `play` never sets it.
+   `/mnt`, not `/var/mnt`); phase `play` never sets it. It sets
+   `PROTON_LOG=1` and `PROTON_LOG_DIR=<root>/.vaporos`, so Proton writes
+   `steam-<SteamGameId>.log` there (replacing the last run's); phase `play`
+   sets neither. Last, it starts `vos apps cls-fix --root <root> --watch
+   <its own pid>` (`/proc/self/exe`, as `vapor`) detached: in a session of
+   its own, in `/`, stdin, stdout and stderr `/dev/null`, the environment
+   `LC_ALL=C.UTF-8` only, never waited for. Its pid becomes the tile's
+   command once the dispatcher execs it. A failure to start it is written
+   to stderr and the install run goes on.
+
+   *FitGirl's CLS helpers.* A FitGirl repack unpacks with CLS plugins,
+   each a DLL inside the setup (`cls-<m>.dll`) and a helper program
+   beside it (`cls-<m>_x64.exe`, `cls-<m>_x86.exe`) that share a named
+   file mapping. In some packs the helper creates it as
+   `Global\Read_MapFile_<…>` and the DLL opens `Read_MapFile_<…>`:
+   Windows maps both names to one object, Wine keeps them apart, and the
+   unpack fails ("Unarc.dll returned an error code: -11 … archive data
+   corrupted"). Inno writes these files into `%TEMP%\is-<…>.tmp\` when
+   the setup starts, and the unpack starts them only after its wizard, so
+   `cls-fix` makes the pair agree before then. Every 500 ms it looks in
+   the root's `pfx/drive_c/users/steamuser/AppData/Local/Temp/`,
+   `pfx/drive_c/users/steamuser/Temp/` and `pfx/drive_c/windows/temp/`
+   (when there, exact names, no symlink followed) and in each folder
+   directly in them (at most 4096 names each): for each `cls-<m>.dll`
+   (case aside; a regular file of at most 16 MiB, reached without a
+   symlink, unchanged for 1 s by its `ctime`) whose bytes hold no
+   `Global\`, each `cls-<m>_x64.exe` and `cls-<m>_x86.exe` beside it (the
+   same `<m>` case aside; regular, at most 32 MiB, unchanged for 1 s) has
+   every standalone `Global\` string, the bytes `Global\` with a NUL
+   before and a NUL after, blanked by writing a NUL over its `G`, in
+   place (`pwrite` on a descriptor opened `O_NOFOLLOW` relative to the
+   folder's). Nothing else is ever written: not the DLL, not a helper
+   whose `Global\` is part of a longer string, not the setup or the
+   uploads. A helper with no such string left is done (the next look
+   skips it until it changes). It exits once PID is gone (no
+   `/proc/<PID>/stat`, a zombie, or another start time than when it
+   began), after 12 hours, or on SIGTERM, and appends a line per helper
+   it patched, and per one it could not, to `.vaporos/install.log`
+   (opened `O_APPEND`, no symlink followed; at most 64 KiB, then it
+   writes no more).
 5. Phase `play`: without a `target` it refuses `choose-program`, and with a
    target that is not a regular file reached without a symlink
    `program-missing`. The argument becomes `<root>/<target>` (a Unix path,
@@ -2593,6 +2699,8 @@ cannot read, reads "the app" and "its drive"). The dispatcher's own
 | `program-missing` | "The program <name> starts is gone. Choose another one in VaporOS." |
 | `cant-write` | "VaporOS couldn't write to <name>'s folder on <drive>. Check that it has space, then try again." |
 | `setting-up` | "VaporOS is looking at what <name> installed. Start it again in a moment." |
+| `damaged` | "<name>'s installer files are damaged. Check it in Apps in VaporOS." |
+| `verifying` | "VaporOS is checking <name>'s files. Start it again in a moment." |
 | `hook-failed` | "<name> couldn't start. Try again, or check it in Apps in VaporOS." (only with a key) |
 
 **End of an install run.** While an app in phase `install` has a
@@ -2615,7 +2723,8 @@ files).
 
 **Removal** (DELETE `/apps/{id}`; also an upload abandoned for 7 days):
 refused (409) while its tile runs (`running`) or a job or another change of
-it runs (`busy`). In one write of apps.json the app leaves `apps`, its key
+it runs (`busy`), except a check of its files (*Checking the files*), which
+the removal stops (waiting up to 10 s for it to end, else `busy`). In one write of apps.json the app leaves `apps`, its key
 joins `retired` and `leftovers` gains `{"disk","uuid","id"}`, and for a
 split app `{"disk":<files_disk>,"uuid":<files_uuid>,"id"}` too (one entry
 per drive and id); `steam.json` follows (a person's Steam restart). Then,
@@ -2645,9 +2754,10 @@ process can write into a job's pipes, so vosd keeps at most 1 MiB of a
 job's stdout (past it the job is killed and fails) and logs at most 100 of
 its stderr lines. Idle shutdown
 counts as busy `receiving an app` (above) and `setting up an app` while an
-unpack, scan or purge runs. `apps.state` (the whole GET `/apps` document) is
-published whenever it changes, at most every 250 ms, and while uploads run
-their `received` at most once a second.
+unpack, scan, check of the files or purge runs. `apps.state` (the whole GET
+`/apps` document) is published whenever it changes, at most every 250 ms,
+and while uploads run their `received`, and while an unpack or a check runs
+its progress, at most once a second.
 
 **Going back.** A VaporOS without Apps (one built with extensions) writes a
 `steam.json` without the apps' tiles and without `complete`, and `apps` is in
@@ -2698,7 +2808,7 @@ until the next update, and that their files stay.
 | `power.idle` | `{idle_seconds,shutdown_in,busy}` (as in GET `/power`; `busy` is null while idle; sent every 15 s while idle and whenever the busy reason changes) |
 | `system.message` | `{level,text,welcome?}` (`level`: `info`, `warning` or `error`; `welcome` false: for the control center alone, the welcome screen does not show it) |
 | `extensions.state` | the whole document (as in GET `/extensions`), sent whenever it changes, at most every 250 ms (see Extensions, Control center) |
-| `apps.state` | the whole document (as in GET `/apps`), sent whenever it changes, at most every 250 ms, and an upload's `received` at most once a second (see Apps) |
+| `apps.state` | the whole document (as in GET `/apps`), sent whenever it changes, at most every 250 ms, and an upload's `received` and a job's progress (an unpack, a check of the files) at most once a second (see Apps) |
 | `steam.restarting` | `{until}` (RFC 3339): a person's Restart Steam during a session takes gamescope down on purpose until then at most (see Units, *Steam restart*) |
 | `steam.restarted` | `{}`: that restart's attempt is over |
 
@@ -2750,15 +2860,16 @@ until the next update, and that their files stay.
 | POST `/extensions/{id}/retry` | Authed | → the GET `/extensions` document ("Try again": forgets the failed set, sets the extension up again). 404 for an unknown id |
 | POST `/extensions/skip-once` | Authed | → `{}`: the next boot mounts no extension (a change waiting for a restart then applies at the restart after it, see `restart`) |
 | DELETE `/extensions/skip-once` | Authed | → `{}`: the next boot mounts the extensions again (takes POST's flag back) |
-| GET `/apps` | Authed | installed system only (404 on the installer, as every `/apps` route). `{"apps":[{"id","key","name","kind":"windows","source":"installer\|installer-archive\|exe\|archive\|folder","disk","drive":{"label","connected":bool},"files_disk","files_drive":{"label","connected":bool},"state":"receiving\|unpacking\|ready\|failed","phase":"install\|play","error","files":[{"path","size","received"}],"bytes","received","installer","installers":["…"],"target","workdir","args":["…"],"candidates":[{"target","workdir","args","label","from":"start-menu\|desktop\|files\|program-files\|drive-c\|typed"}],"used","steam":{"status":"pending\|added\|deleted\|off","gameid"?},"running":bool,"job":null\|{"kind":"unpack\|scan","bytes"?,"total"?}}],"proton":bool,"streaming":bool,"limits":{"chunk":16777216,"files":4096,"receiving":2},"places":[{"disk","label","free","ok":bool,"reason"?:"drive-not-connected\|wrong-filesystem\|unknown-drive"}],"local":bool}` (every list a list, never null; apps in `created` order; `drive.label` and a place's `label` are `""` for the system drive; `connected`: the place's judgement (see Apps, *Places*); `files_disk` and `files_drive`: the files place, the same as `disk` and `drive` unless split; `bytes` and `received`: of all its files; `used`: the record's `used` plus `files_used`; `steam`: see Apps, *Steam*, `gameid` as a decimal string; `running`: its tile runs (`gameproc.RunningApps`), looked at when the document is made; `job`: an unpack (with its progress) or a scan running; `proton`: Steam's default compatibility tool is installed (vosd's `steam.json` names one); `streaming`: a session runs; `places`: the system drive, then each adopted game drive, `free` the bytes beyond the reserve, rounded down to 256 MiB so the document does not follow every write; `local`: this request comes from the local network (`api.LocalSource`), where apps may be added, GET's alone: `apps.state` leaves it out). 503 while apps.json cannot be read |
+| GET `/apps` | Authed | installed system only (404 on the installer, as every `/apps` route). `{"apps":[{"id","key","name","kind":"windows","source":"installer\|installer-archive\|exe\|archive\|folder","disk","drive":{"label","connected":bool},"files_disk","files_drive":{"label","connected":bool},"state":"receiving\|unpacking\|ready\|failed","phase":"install\|play","error","files":[{"path","size","received"}],"bytes","received","installer","installers":["…"],"checked":"\|ok\|damaged\|unchecked","damaged":["…"],"target","workdir","args":["…"],"candidates":[{"target","workdir","args","label","from":"start-menu\|desktop\|files\|program-files\|drive-c\|typed"}],"used","steam":{"status":"pending\|added\|deleted\|off","gameid"?},"running":bool,"job":null\|{"kind":"unpack\|scan\|verify","bytes"?,"total"?}}],"proton":bool,"streaming":bool,"limits":{"chunk":16777216,"files":4096,"receiving":2},"places":[{"disk","label","free","ok":bool,"reason"?:"drive-not-connected\|wrong-filesystem\|unknown-drive"}],"local":bool}` (every list a list, never null; apps in `created` order; `drive.label` and a place's `label` are `""` for the system drive; `connected`: the place's judgement (see Apps, *Places*); `files_disk` and `files_drive`: the files place, the same as `disk` and `drive` unless split; `bytes` and `received`: of all its files; `used`: the record's `used` plus `files_used`; `steam`: see Apps, *Steam*, `gameid` as a decimal string; `running`: its tile runs (`gameproc.RunningApps`), looked at when the document is made; `checked` and `damaged`: the last check of an installing app's files (see Apps, *Checking the files*); `job`: an unpack or a check of the files (with its progress) or a scan running; `proton`: Steam's default compatibility tool is installed (vosd's `steam.json` names one); `streaming`: a session runs; `places`: the system drive, then each adopted game drive, `free` the bytes beyond the reserve, rounded down to 256 MiB so the document does not follow every write; `local`: this request comes from the local network (`api.LocalSource`), where apps may be added, GET's alone: `apps.state` leaves it out). 503 while apps.json cannot be read |
 | POST `/apps` | Authed | `{"name","source","disk","files_disk"?,"files":[{"path","size"}],"installer"?}` → 201 the app, as GET lists it (see Apps, *Adding*). 400 for a name, source, path, size, installer or disk that breaks the rules (a multi-part archive, no installer among the files, a `files_disk` other than `disk` for a portable source); 403 from a source that is not loopback, private, link-local or ULA (also while `web.allow_public` is on; `api.LocalSource`); 409 `{"reason":"too-many\|no-proton"}` or `{"reason":"drive","disk"}`; 507 `{"code":"no-space","need","free","disk"}` |
 | PUT `/apps/{id}/files/{n}` | Authed | query `offset=N`; `application/octet-stream`, at most 16 MiB → `{"received"}` (see Apps, *Uploads*). 400 for bytes past the file's size; 403 as POST `/apps`; 404 for an unknown app or `n`; 409 `{"received"}` when `offset` is not what was received, `{"reason":"drive-not-connected\|files-missing\|busy"}` (see Apps, *Uploads*); 410 for an app that was removed (`retired` holds `apps/<id>`); 408 when its body took more than 2 minutes; 413, 415; 507 `{"code":"no-space"}` |
 | POST `/apps/{id}/finish` | Authed | → the app: unpacks an archive, scans a portable app, makes an installer ready (see Apps, *Uploads*); an app no longer `receiving` is answered as it is. 404; 409 `{"reason":"incomplete\|busy\|drive-not-connected\|files-missing"}` |
 | PUT `/apps/{id}` | Authed | `{"name"?,"target"?,"workdir"?,"args"?,"phase"?,"installer"?}` → the app. `target`: a candidate's of the last scan, or one `vos apps scan --check` passes (a `target` without `workdir` takes the candidate's, or its folder); `phase` `install` only for a source that installs; `installer`: one of `installers`, for a source that installs (400 otherwise), changing nothing else, alone or with `phase`. Only a new `name` changes `steam.json`. 400 for a value that breaks the rules of Apps, *Record*, or a target that is no program; 404; 409 `{"reason":"busy\|not-ready"}` (`target`, `workdir`, `args`, `phase` or `installer` for an app that is not `ready`, so a failed app keeps its `error`) |
 | POST `/apps/{id}/scan` | Authed | → the app, once the scan ran (see Apps, *Scan*). 404; 409 `{"reason":"not-ready\|running\|busy"}` (not `ready`; its tile runs; a job or change runs) |
+| POST `/apps/{id}/verify` | Authed | → the app, its check of the files started ("Check files again", see Apps, *Checking the files*): `checked` `""`, `damaged` `[]`, `job` `{"kind":"verify"}`, or `checked` `"unchecked"` at once, with no job, for an `installer` app whose files hold no `.md5` file. 400 `{"error":"<name> has no installer to check"}` for a portable app; 404; 409 `{"reason":"not-ready\|running\|busy\|drive-not-connected\|files-missing"}` (not `ready`; its tile runs; a job or change runs; the files place's judgement) |
 | POST `/apps/{id}/start` | Authed | → `{"started":true}`: while a session runs and `steam.status` is `added`, runs `vos session launch steam://rungameid/<gameid>` as `vapor` in the background (which waits for Steam, see Binary), answering at once. 404; 409 `{"reason":"not-streaming\|not-in-steam-yet\|game-running"}` (no session; `steam.status` other than `added`; a Steam game runs) |
 | POST `/apps/{id}/readd` | Authed | → the app, with a new key ("Add to Steam again", see Apps, *Record*); a person's Steam restart follows. 404; 409 `{"reason":"not-deleted\|busy"}` unless `steam.status` is `deleted` |
-| DELETE `/apps/{id}` | Authed | → `{}`: removes the app and deletes its folder, saves included (see Apps, *Removal*). 404; 409 `{"reason":"running\|busy"}` |
+| DELETE `/apps/{id}` | Authed | → `{}`: removes the app and deletes its folder, saves included (see Apps, *Removal*), stopping a check of its files that runs. 404; 409 `{"reason":"running\|busy"}` |
 | POST `/apps/restart-steam` | Authed | → `{"restarting":bool}`: a person's Steam restart *now* (see Units, *Steam restart*), also during a session; `restarting` false when Steam is not running (its next start applies what changed). 409 `{"reason":"game-running"}` while a Steam game, an app's included, runs |
 | GET `/install/probe` | Setup | query `?source=&channel=` (optional); returns `"source","channel","version","min_size","source_error"` plus `{"disks":[{"path","model","size","transport","removable","is_live","has_vaporos","hostname"?,"steam_libraries":[{"uuid","label","path"}]}],"ips":[…],"timezone":"Europe/Brussels","gpu":{…}}`; `hostname` is the name the VaporOS install on that disk answers to (`<hostname>.local`, the one a repair keeps), read from `etc/upper/hostname` on its vos_data (mounted read-only without journal replay, never while an install runs); omitted when unknown |
 | POST `/install` | Setup | `{"disk","mode":"erase\|repair","hostname","password","timezone","libraries":["uuid"],"source":"","channel":""}` → 202 `{"job":"id"}`; empty source means the live medium; `oci://` sources take `channel` (default: the live image's channel, then `main`); in repair, an empty hostname or timezone keeps the installed one; `hostname` (lower-cased first) follows PUT `/system/hostname`'s rule, so `localhost` is a 400 |

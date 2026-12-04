@@ -52,6 +52,22 @@ func init() {
 		}
 		return 0
 	}
+	// prioritizeIdle gives way as a check of the files does: the OOM
+	// killer's first, nice 19, the idle I/O class.
+	testProbes["prioritize-idle"] = func() int {
+		prioritizeIdle()
+		if b, err := os.ReadFile("/proc/self/oom_score_adj"); err != nil || strings.TrimSpace(string(b)) != "1000" {
+			return 3
+		}
+		if p, err := unix.Getpriority(unix.PRIO_PROCESS, 0); err != nil || 20-p != 19 {
+			return 4
+		}
+		v, _, errno := unix.Syscall(unix.SYS_IOPRIO_GET, 1, 0, 0)
+		if errno != 0 || v != 3<<13 {
+			return 5
+		}
+		return 0
+	}
 }
 
 // The re-exec's sandbox refuses Unix sockets, which Landlock lets
@@ -82,6 +98,10 @@ func runProbe(t *testing.T, name string, extra ...*os.File) {
 
 func TestPrioritize(t *testing.T) {
 	runProbe(t, "prioritize")
+}
+
+func TestPrioritizeIdle(t *testing.T) {
+	runProbe(t, "prioritize-idle")
 }
 
 // The re-exec refuses root (2), extra arguments (2), and runs no bsdtar

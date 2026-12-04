@@ -113,6 +113,7 @@ func refusedCode(err error) string {
 var jobCodes = map[string][]string{
 	"unpack":     {ErrBadArchive, ErrNoSpace, ErrUnpackFailed, ErrUDFDisc, ErrMultiPart, CodeNotConnected, CodeFilesMissing},
 	"installers": {ErrUnpackFailed, CodeNotConnected, CodeFilesMissing},
+	"verify":     {CodeVerifyFailed, CodeNotConnected, CodeFilesMissing},
 	"scan":       {ErrScanFailed, CodeNotConnected, CodeFilesMissing},
 	"check":      {CodeNotAProgram, CodeNotConnected, CodeFilesMissing},
 	"purge":      {CodePurgeFailed, CodeNotConnected},

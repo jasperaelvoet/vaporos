@@ -1,5 +1,5 @@
 {
-  "description": "Apps: what adding, uploading, changing and starting an app refuse (names, files, the installer, targets, arguments and phases, in userapps' words), an upload in chunks that resumes at what the box has, an archive that unpacks and is scanned, an installer's archive kept on another drive that unpacks into its installers, an installer that runs in the stream and is scanned when it closes, Restart Steam, a program to choose, Add to Steam again and a session's start that adds the pending tiles.",
+  "description": "Apps: what adding, uploading, changing and starting an app refuse (names, files, the installer, targets, arguments and phases, in userapps' words), an upload in chunks that resumes at what the box has, an archive that unpacks and is scanned, an installer's archive kept on another drive that unpacks into its installers, an installer whose files are checked against their MD5 list at finish and again on request (what Check files again refuses, and a removal that stops a check), an installer that runs in the stream and is scanned when it closes, Restart Steam, a program to choose, Add to Steam again and a session's start that adds the pending tiles.",
   "vectors": [
     {
       "name": "apps-refusals",
@@ -122,6 +122,40 @@
         {"req": "PUT /apps/anewaaaaaab", "body": {"target": "files/setup/setup.exe"}, "expect": {"status": 400, "body": {"error": "target: \"files/setup/setup.exe\" is part of the setup, not what it installed"}}},
         {"req": "PUT /apps/ab5rn4tvhq2", "body": {"installer": "x.exe"}, "expect": {"status": 400, "body": {"error": "installer: Cave Story has no installer"}}},
         {"req": "POST /apps", "body": {"name": "Big", "source": "installer-archive", "disk": "/var", "files_disk": "/var/mnt/Games", "files": [{"path": "big.rar", "size": 300000000000}]}, "expect": {"status": 507, "body": {"code": "no-space", "need": 600000000000, "free": 418926258172, "disk": "/var/mnt/Games"}}}
+      ]
+    },
+    {
+      "name": "apps-verify",
+      "preset": "idle",
+      "ignore_topics": ["power.idle"],
+      "steps": [
+        {"req": "POST /apps", "body": {"name": "Repack", "source": "installer", "disk": "/var", "files": [{"path": "setup.exe", "size": 4}, {"path": "MD5/fitgirl-bins.md5", "size": 2}]}, "expect": {"status": 201, "body": {"id": "anewaaaaaab", "state": "receiving", "checked": "", "damaged": [], "job": null}}},
+        {"req": "POST /apps/anewaaaaaab/verify", "body": {}, "expect": {"status": 409, "body": {"reason": "not-ready"}}},
+        {"req": "PUT /apps/anewaaaaaab/files/0?offset=0", "raw": "abcd", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 200, "body": {"received": 4}}},
+        {"req": "PUT /apps/anewaaaaaab/files/1?offset=0", "raw": "ab", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 200, "body": {"received": 2}}},
+        {"req": "POST /apps/anewaaaaaab/finish", "body": {}, "expect": {"status": 200, "body": {"state": "ready", "phase": "install", "checked": "", "damaged": [], "job": {"kind": "verify", "bytes": 0, "total": 6}}}},
+        {"req": "POST /apps/anewaaaaaab/verify", "body": {}, "expect": {"status": 409, "body": {"reason": "busy"}}},
+        {"wait": {"topic": "apps.state", "data": {"apps": [{}, {}, {"id": "anewaaaaaab", "checked": "ok", "job": null}]}}, "expect": {"matched": true}},
+        {"req": "POST /apps/ab5rn4tvhq2/verify", "body": {}, "expect": {"status": 400, "body": {"error": "Cave Story has no installer to check"}}},
+        {"req": "POST /apps/nope/verify", "body": {}, "expect": {"status": 404}},
+        {"req": "POST /apps/aq3x7kd2mwp/verify", "body": {}, "expect": {"status": 200, "body": {"checked": "unchecked", "damaged": [], "job": null}}},
+        {"req": "POST /apps/anewaaaaaab/verify", "body": {}, "expect": {"status": 200, "body": {"checked": "", "damaged": [], "job": {"kind": "verify", "bytes": 0, "total": 6}}}},
+        {"req": "DELETE /apps/anewaaaaaab", "expect": {"status": 200, "body": {}}},
+        {"req": "POST /apps", "body": {"name": "Plain", "source": "installer", "disk": "/var", "files": [{"path": "setup.exe", "size": 1}]}, "expect": {"status": 201, "body": {"id": "anewaaaaaac", "checked": ""}}},
+        {"req": "PUT /apps/anewaaaaaac/files/0?offset=0", "raw": "a", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 200, "body": {"received": 1}}},
+        {"req": "POST /apps/anewaaaaaac/finish", "body": {}, "expect": {"status": 200, "body": {"state": "ready", "checked": "unchecked", "job": null}}}
+      ]
+    },
+    {
+      "name": "apps-verify-damaged",
+      "preset": "apps-verify",
+      "ignore_topics": ["power.idle", "apps.state"],
+      "steps": [
+        {"req": "POST /apps/acp77fg2vrf/verify", "body": {}, "expect": {"status": 409, "body": {"reason": "busy"}}},
+        {"req": "POST /apps/ahgw4lgcy3k/start", "body": {}, "expect": {"status": 409, "body": {"reason": "not-streaming"}}},
+        {"req": "POST /apps/ahgw4lgcy3k/verify", "body": {}, "expect": {"status": 200, "body": {"checked": "", "damaged": [], "job": {"kind": "verify", "bytes": 0, "total": 6690742223}}}},
+        {"req": "PUT /apps/ahgw4lgcy3k", "body": {"name": "Hades 2"}, "expect": {"status": 409, "body": {"reason": "busy"}}},
+        {"req": "DELETE /apps/ahgw4lgcy3k", "expect": {"status": 200, "body": {}}}
       ]
     }
   ]

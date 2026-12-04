@@ -64,6 +64,15 @@ const (
 	ErrMultiPart    = "multi-part"
 )
 
+// What the last check of an installing app's files found
+// (docs/CONTRACTS.md "Apps", Checking the files).
+const (
+	CheckedNone      = ""          // never checked, or a check is due
+	CheckedOK        = "ok"        // every listed file there matched
+	CheckedDamaged   = "damaged"   // some did not: Damaged names them
+	CheckedUnchecked = "unchecked" // no list, or the check failed
+)
+
 // ErrTooLarge means the record would not fit in MaxRecord.
 var ErrTooLarge = errors.New("apps.json would be larger than 1 MiB")
 
@@ -96,6 +105,8 @@ type App struct {
 	Files       []File      `json:"files"`
 	Installer   string      `json:"installer"`
 	Installers  []string    `json:"installers"`
+	Checked     string      `json:"checked"`
+	Damaged     []string    `json:"damaged"`
 	State       string      `json:"state"`
 	Error       string      `json:"error"`
 	Phase       string      `json:"phase"`
@@ -233,6 +244,7 @@ func (a *App) Clone() *App {
 	c := *a
 	c.Files = slices.Clone(a.Files)
 	c.Installers = slices.Clone(a.Installers)
+	c.Damaged = slices.Clone(a.Damaged)
 	c.Args = slices.Clone(a.Args)
 	c.Candidates = slices.Clone(a.Candidates)
 	for i := range c.Candidates {
@@ -335,6 +347,9 @@ func (r *Record) normalize() {
 		}
 		if a.Installers == nil {
 			a.Installers = []string{}
+		}
+		if a.Damaged == nil {
+			a.Damaged = []string{}
 		}
 		if a.Args == nil {
 			a.Args = []string{}
@@ -532,6 +547,9 @@ func (a *App) Validate() error {
 		return fmt.Errorf("unknown phase %q", a.Phase)
 	}
 	if err := a.checkInstallers(); err != nil {
+		return err
+	}
+	if err := a.checkChecked(); err != nil {
 		return err
 	}
 	if a.Target != "" {

@@ -22,7 +22,9 @@ import (
 
 const cliUsage = `usage: vos apps unpack --files-root R --archive=REL
        vos apps installers --files-root R
+       vos apps verify --files-root R
        vos apps scan --root R [--check REL]
+       vos apps cls-fix --root R --watch PID
        vos apps purge --dir D`
 
 // The codes the vos apps commands refuse with, besides the app error
@@ -67,11 +69,18 @@ func jobCode(err error, fallback string) string {
 var (
 	cliGeteuid = os.Geteuid
 	cliMounts  = gamedrive.ReadMounts
-	// The commands' own time limits, inside vosd's (unpackLimit, 60 s,
-	// 60 s, 30 min), so they clean up and answer before vosd stops them.
+	cliIdle    = prioritizeIdle // verify's priority, for the whole process
+	// The commands' own time limits, inside vosd's (unpackLimit,
+	// verifyLimit, 60 s, 60 s, 30 min), so they clean up and answer before
+	// vosd stops them.
 	unpackTime = func(size int64) time.Duration { return unpackLimit(size) - time.Minute }
-	scanTime   = 50 * time.Second
-	purgeTime  = 30*time.Minute - time.Minute
+	verifyTime = func(size int64) time.Duration { return verifyLimit(size) - time.Minute }
+	// verifyAgain is how long verify waits to judge the files place once
+	// more after files it could not read: a USB drive's mount can outlive
+	// the drive for a moment.
+	verifyAgain = 2 * time.Second
+	scanTime    = 50 * time.Second
+	purgeTime   = 30*time.Minute - time.Minute
 )
 
 // Reserve is what a drive keeps free under Apps: store.ExtReserve on the
@@ -83,8 +92,9 @@ func Reserve(system bool) int64 {
 	return 1 << 30
 }
 
-// CLI is `vos apps unpack|installers|scan|purge`, which vosd runs as
-// vapor, and `vos apps bsdtar`, unpack's sandboxed re-exec
+// CLI is `vos apps unpack|installers|verify|scan|purge`, which vosd runs
+// as vapor, `vos apps cls-fix`, which the launch hook starts as vapor, and
+// `vos apps bsdtar`, unpack's sandboxed re-exec
 // (docs/CONTRACTS.md "Binary" and "Apps"): root never reads an archive,
 // a .lnk or a prefix's tree.
 func CLI(args []string) int {
@@ -112,12 +122,16 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("vos apps "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var root, filesRoot, archive, check, dir string
+	var watch int
 	switch args[0] {
 	case "unpack":
 		fs.StringVar(&filesRoot, "files-root", "", "the folder that holds the app's files/")
 		fs.StringVar(&archive, "archive", "", "the archive, relative to files/ (--archive=REL)")
-	case "installers":
+	case "installers", "verify":
 		fs.StringVar(&filesRoot, "files-root", "", "the folder that holds the app's files/")
+	case "cls-fix":
+		fs.StringVar(&root, "root", "", "the app's root")
+		fs.IntVar(&watch, "watch", 0, "the install run's pid")
 	case "scan":
 		fs.StringVar(&root, "root", "", "the app's root")
 		fs.StringVar(&check, "check", "", "judge only this program, relative to the root")
@@ -158,8 +172,9 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	// unpack and installers judge the files' place, scan the root's.
-	byFiles := args[0] != "scan"
+	// unpack, installers and verify judge the files' place, scan and
+	// cls-fix the root's.
+	byFiles := args[0] != "scan" && args[0] != "cls-fix"
 	at := root
 	if byFiles {
 		at = filesRoot
@@ -187,6 +202,14 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fail = ErrUnpackFailed
 		if a.Source != SourceInstallerArchive {
 			return usage("%s has no installer's archive", a.ID)
+		}
+	case "verify", "cls-fix":
+		fail = CodeVerifyFailed
+		if !a.Installs() {
+			return usage("%s has no installer", a.ID)
+		}
+		if args[0] == "cls-fix" && watch <= 1 {
+			return usage("--watch must be the install run's pid")
 		}
 	}
 	if check != "" {
@@ -221,6 +244,26 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			res.Installers = nonNil(res.Installers)
 		}
 		printLine(stdout, res)
+	case args[0] == "verify":
+		cliIdle()
+		ctx, cancel := context.WithTimeout(ctx, verifyTime(verifyBytes(a)))
+		defer cancel()
+		res, err := verifyFiles(ctx, p, stderr)
+		if err != nil {
+			return refused(gone(a, locate, err), CodeVerifyFailed)
+		}
+		if res.unread > 0 {
+			// Files it could not read are damaged only while the place holds.
+			if err := lostDuringCheck(ctx, a, locate, res.unread); err != nil {
+				return refused(err, CodeVerifyFailed)
+			}
+		}
+		printLine(stdout, res)
+	case args[0] == "cls-fix":
+		if err := clsFix(ctx, p, watch); err != nil {
+			fmt.Fprintf(stderr, "vos apps cls-fix: %v\n", err)
+			return 1
+		}
 	case args[0] == "installers":
 		ctx, cancel := context.WithTimeout(ctx, scanTime)
 		defer cancel()
@@ -262,6 +305,26 @@ func gone(a *App, locate func([]gamedrive.Mount, *App) (gamedrive.Mount, error),
 		}
 	}
 	return err
+}
+
+// lostDuringCheck is the files place's refusal when it no longer holds
+// after a check that could not read n files, judged at once and again
+// after verifyAgain; nil while it holds.
+func lostDuringCheck(ctx context.Context, a *App, locate func([]gamedrive.Mount, *App) (gamedrive.Mount, error), n int) error {
+	cause := fmt.Errorf("%d files could not be read", n)
+	for try := 0; try < 2; try++ {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(verifyAgain):
+			}
+		}
+		if err := gone(a, locate, cause); err != cause {
+			return err
+		}
+	}
+	return nil
 }
 
 // cliApp is the app apps.json records at root: its root, or with

@@ -22,7 +22,7 @@ const contractRecord = `{"schema":1,
           "source":"installer","disk":"/var/mnt/SATA1TB","uuid":"` + testUUID + `",
           "files_disk":"/var/mnt/SATA1TB","files_uuid":"` + testUUID + `",
           "files":[{"path":"setup_heroes_3_(12345).exe","size":1234567},{"path":"setup_heroes_3_(12345)-1.bin","size":987654321}],
-          "installer":"setup_heroes_3_(12345).exe","installers":["setup_heroes_3_(12345).exe"],"state":"ready","error":"","phase":"play",
+          "installer":"setup_heroes_3_(12345).exe","installers":["setup_heroes_3_(12345).exe"],"checked":"unchecked","damaged":[],"state":"ready","error":"","phase":"play",
           "target":"pfx/drive_c/GOG Games/HoMM 3 Complete/HEROES3.exe","workdir":"pfx/drive_c/GOG Games/HoMM 3 Complete","args":[],
           "candidates":[{"target":"pfx/drive_c/GOG Games/HoMM 3 Complete/HEROES3.exe","workdir":"pfx/drive_c/GOG Games/HoMM 3 Complete","args":[],"label":"Heroes of Might and Magic 3","from":"start-menu"}],
           "used":1987654321,"files_used":0,"created":"2026-12-03T10:00:00Z","scanned_at":"2026-12-03T10:40:00Z","installed_at":"2026-12-03T10:40:00Z"}]}`
@@ -578,6 +578,11 @@ func TestDecodeRoundOne(t *testing.T) {
 		len(z.Installers) != 0 {
 		t.Errorf("zip app: %+v", z)
 	}
+	for _, a := range r.Apps {
+		if a.Checked != CheckedNone || a.Damaged == nil || len(a.Damaged) != 0 {
+			t.Errorf("%s: checked %q, damaged %v", a.ID, a.Checked, a.Damaged)
+		}
+	}
 	if !reflect.DeepEqual(late.Installers, []string{"a/b/install.exe", "setup.exe"}) {
 		t.Errorf("an installer ranked lower goes first: %q", late.Installers)
 	}
@@ -591,5 +596,48 @@ func TestDecodeRoundOne(t *testing.T) {
 	again, err := Decode(b)
 	if err != nil || !reflect.DeepEqual(again, r) {
 		t.Errorf("round trip: %v\n%+v\n%+v", err, again, r)
+	}
+}
+
+// checked and damaged: only an installing app's, damaged only with
+// checked damaged, and paths by the rules.
+func TestAppChecked(t *testing.T) {
+	ok := func(f func(a *App)) error {
+		a := installerApp()
+		f(a)
+		return a.Validate()
+	}
+	for name, f := range map[string]func(a *App){
+		"ok":                     func(a *App) { a.Checked = CheckedOK },
+		"unchecked":              func(a *App) { a.Checked = CheckedUnchecked },
+		"none":                   func(a *App) {},
+		"damaged":                func(a *App) { a.Checked, a.Damaged = CheckedDamaged, []string{"fg-01.bin", "Data/x.bin"} },
+		"damaged without a path": func(a *App) { a.Checked = CheckedDamaged },
+	} {
+		if err := ok(f); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, f := range map[string]func(a *App){
+		"unknown":              func(a *App) { a.Checked = "fine" },
+		"paths without damage": func(a *App) { a.Checked, a.Damaged = CheckedOK, []string{"fg-01.bin"} },
+		"path above files":     func(a *App) { a.Checked, a.Damaged = CheckedDamaged, []string{"../x.bin"} },
+		"absolute path":        func(a *App) { a.Checked, a.Damaged = CheckedDamaged, []string{"/x.bin"} },
+		"twice":                func(a *App) { a.Checked, a.Damaged = CheckedDamaged, []string{"x.bin", "x.bin"} },
+		"too many": func(a *App) {
+			a.Checked = CheckedDamaged
+			for i := range MaxDamaged + 1 {
+				a.Damaged = append(a.Damaged, fmt.Sprintf("p%d.bin", i))
+			}
+		},
+	} {
+		if err := ok(f); err == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+	a := portable()
+	a.Checked = CheckedUnchecked
+	if err := a.Validate(); err == nil {
+		t.Error("a portable app's files were checked")
 	}
 }
