@@ -156,9 +156,14 @@ func TestInstallLogCap(t *testing.T) {
 
 func writeProcStat(t *testing.T, dir string, pid int, state string, start uint64) {
 	t.Helper()
+	writeProcChild(t, dir, pid, 1, state, start)
+}
+
+func writeProcChild(t *testing.T, dir string, pid, ppid int, state string, start uint64) {
+	t.Helper()
 	p := filepath.Join(dir, fmt.Sprint(pid), "stat")
 	hookMust(t, os.MkdirAll(filepath.Dir(p), 0o755))
-	fields := []string{state, "1", "1", "1", "0", "-1", "4194560", "0", "0", "0", "0", "0", "0", "0", "0", "20", "0", "1", "0",
+	fields := []string{state, fmt.Sprint(ppid), "1", "1", "0", "-1", "4194560", "0", "0", "0", "0", "0", "0", "0", "0", "20", "0", "1", "0",
 		fmt.Sprint(start), "1000", "100"}
 	hookMust(t, os.WriteFile(p, []byte(fmt.Sprintf("%d (wine (x) %s) %s\n", pid, ") ", strings.Join(fields, " "))), 0o644))
 }
@@ -244,6 +249,47 @@ func TestClsFixWatch(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the watcher ignored SIGTERM")
+	}
+}
+
+// Steam's reaper waits for every process of the run, the watcher too: the
+// watcher ends once it is the reaper's only child left, but not before
+// the run's own processes were there.
+func TestClsFixLeftAlone(t *testing.T) {
+	b := newClsBox(t)
+	dir := t.TempDir()
+	old, poll, alone, self := procDir, clsPoll, clsAlone, clsSelf
+	t.Cleanup(func() { procDir, clsPoll, clsAlone, clsSelf = old, poll, alone, self })
+	procDir, clsPoll, clsAlone = dir, 5*time.Millisecond, 40*time.Millisecond
+	clsSelf = func() int { return 500 }
+	p := gamedrive.Place{Base: b.root, Rel: "", System: true}
+	hookMust(t, os.WriteFile(filepath.Join(dir, "uptime"), nil, 0o644))
+	writeProcStat(t, dir, 77, "S", 1000)
+	writeProcChild(t, dir, 500, 77, "S", 1001)
+	writeProcChild(t, dir, 9, 1, "S", 3) // someone else's
+
+	done := make(chan error, 1)
+	go func() { done <- clsFix(context.Background(), p, 77) }()
+	running := func(why string) {
+		t.Helper()
+		select {
+		case err := <-done:
+			t.Fatalf("ended %s: %v", why, err)
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	running("before the run's processes were there")
+	writeProcChild(t, dir, 600, 77, "S", 1002)
+	writeProcChild(t, dir, 601, 77, "S", 1003)
+	running("while the run's processes run")
+	hookMust(t, os.RemoveAll(filepath.Join(dir, "600")))
+	running("with one of them left")
+	writeProcChild(t, dir, 601, 77, "Z", 1003) // a zombie the reaper has yet to reap
+	select {
+	case err := <-done:
+		hookMust(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watcher kept the reaper waiting")
 	}
 }
 

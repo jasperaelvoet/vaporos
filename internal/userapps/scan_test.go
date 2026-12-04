@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,30 @@ func TestScanInstalled(t *testing.T) {
 	}
 	if c, ok := AutoPick(r.Candidates, true); !ok || c.Target != homm+"/HEROES3.exe" {
 		t.Errorf("AutoPick: %+v, %v", c, ok)
+	}
+}
+
+// A shortcut to D:\ leads into drive C: once the prefix has the install
+// run's D:, and nowhere while D: is anything else.
+func TestScanDriveD(t *testing.T) {
+	for _, target := range []string{"../drive_c", "/mnt/other", ""} {
+		b := newCLIBox(t)
+		root := b.add(installerApp())
+		t0 := time.Date(2026, 12, 3, 10, 30, 0, 0, time.UTC)
+		prefix(t, root, t0)
+		cliWrite(t, filepath.Join(root, "pfx/drive_c/game.exe"), []byte("MZ"))
+		cliMust(t, os.MkdirAll(filepath.Join(root, "pfx/dosdevices"), 0o755))
+		if target != "" {
+			cliMust(t, os.Symlink(target, filepath.Join(root, "pfx/dosdevices/d:")))
+		}
+		r := scanOut(t, b, "--root", root)
+		found := slices.ContainsFunc(r.Candidates, func(c ScanCandidate) bool {
+			return c.Target == "pfx/drive_c/game.exe" && c.Label == "D" && c.From == FromDesktop
+		})
+		if found != (target == "../drive_c") {
+			got, _ := json.MarshalIndent(r.Candidates, "", " ")
+			t.Errorf("d: -> %q: D.lnk taken: %v\n%s", target, found, got)
+		}
 	}
 }
 
@@ -208,6 +233,18 @@ func TestWindowsPaths(t *testing.T) {
 		parts, ok := s.windowsPath(in)
 		if got := strings.Join(parts, "/"); ok != (want != "") || got != want {
 			t.Errorf("windowsPath(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+	// The install run's D: is C:.
+	s.dIsC = true
+	for in, want := range map[string]string{
+		`D:\Games\x.exe`: "pfx/drive_c/Games/x.exe",
+		`d:\..\x.exe`:    "",
+		`E:\x.exe`:       "",
+	} {
+		parts, ok := s.windowsPath(in)
+		if got := strings.Join(parts, "/"); ok != (want != "") || got != want {
+			t.Errorf("with D: windowsPath(%q) = %q, %v; want %q", in, got, ok, want)
 		}
 	}
 	for in, want := range map[string]string{

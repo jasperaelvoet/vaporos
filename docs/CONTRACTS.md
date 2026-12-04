@@ -2510,7 +2510,8 @@ target from LinkInfo's `LocalBasePath` (with `CommonPathSuffix`), else its
 `Arguments`; Wine writes LinkInfo in the code page only, read as Windows-1252
 (the image's `LANG=en_US.UTF-8`), where a `?` (no Windows name has one)
 stands for a character the code page could not hold and matches any one
-character of the one name that fits, else nothing; `C:\` maps to `pfx/drive_c/`, `Z:\` to `/` (which must lead
+character of the one name that fits, else nothing; `C:\` maps to `pfx/drive_c/`, and so does `D:\` while
+`pfx/dosdevices/d:` is the symlink to `../drive_c` the launch hook makes; `Z:\` maps to `/` (which must lead
 into the root), `..` is taken back by name and never above the drive's
 top, each component found as it is or else the one match case aside, and
 the paths kept are spelled as on the disk. A target that is not a
@@ -2614,7 +2615,15 @@ and the key):
    REGEDIT4, `NoTrayItemsDisplay`=1, so a program that closes to the tray
    quits) and `.vaporos/run.bat`, CRLF, each replaced only when it differs,
    and touches `.vaporos/installing` (made when missing; any of this failing
-   is `cant-write`). `run.bat` is fixed text, with nothing of the person's in
+   is `cant-write`). Then it makes `pfx/dosdevices/d:` a symlink to
+   `../drive_c` (the folders made when missing, 0755, no symlink followed)
+   unless the prefix has a `d:` already: a setup that installs to the
+   first disk that is not the system's (FitGirl's `<drive>:\Games\<name>`)
+   finds only `Z:` otherwise, which is `/` in Proton's container, held in
+   memory and gone with the run, and with `D:` its default folder is on
+   the app's own drive. Proton makes a new prefix around a `dosdevices/`
+   that is there already. A failure is logged and the run goes on.
+   `run.bat` is fixed text, with nothing of the person's in
    it:
    ```
    @echo off
@@ -2678,7 +2687,14 @@ and the key):
    and whose DLL takes that `Global\` from the setup (an `Init_MapFile_`
    mapping), so the pair meets under Wine as it is. It exits once PID is
    gone (no `/proc/<PID>/stat`, a zombie, or another start time than when
-   it began), after 12 hours, or on SIGTERM, and appends a line per
+   it began), once it is all that is left of the run, after 12 hours, or
+   on SIGTERM. *All that is left:* Steam starts the tile under its reaper,
+   which adopts every process of the run, `cls-fix` too, and ends only
+   once all of them have, so a watcher that waited for PID alone would
+   keep the tile running for those 12 hours. Every 500 ms it counts PID's
+   children other than itself (`/proc/<n>/stat` whose parent is PID,
+   zombies aside); once there has been one and there has been none for 3
+   s, it exits. It appends a line per
    `unarc.dll` it patched, could not patch, or left as it is, to
    `.vaporos/install.log` (opened `O_APPEND`, no symlink followed; at most
    64 KiB, then it writes no more).

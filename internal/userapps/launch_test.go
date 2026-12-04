@@ -214,6 +214,36 @@ func TestLaunchInstall(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, InstallingRel)); err != nil {
 			t.Errorf("installing: %v", err)
 		}
+		if got, err := os.Readlink(filepath.Join(root, "pfx/dosdevices/d:")); err != nil || got != "../drive_c" {
+			t.Errorf("d: is %q, %v", got, err)
+		}
+	}
+}
+
+// A prefix's own D: stays, and so does a dosdevices that is no folder:
+// the install run goes on without the second name.
+func TestLaunchInstallDriveD(t *testing.T) {
+	b := newHookBox(t)
+	root := b.app(setupID).Root()
+	dos := filepath.Join(root, "pfx/dosdevices")
+	hookMust(t, os.MkdirAll(dos, 0o755))
+	hookMust(t, os.Symlink("/mnt/other", filepath.Join(dos, "d:")))
+	_, err := b.start(setupID, true)
+	hookMust(t, err)
+	if got, _ := os.Readlink(filepath.Join(dos, "d:")); got != "/mnt/other" {
+		t.Errorf("the prefix's own d: became %q", got)
+	}
+
+	b = newHookBox(t)
+	root = b.app(setupID).Root()
+	outside := t.TempDir()
+	hookMust(t, os.MkdirAll(filepath.Join(root, "pfx"), 0o755))
+	hookMust(t, os.Symlink(outside, filepath.Join(root, "pfx/dosdevices")))
+	if _, err := b.start(setupID, true); err != nil {
+		t.Fatalf("the run stopped over d:: %v", err)
+	}
+	if names, _ := os.ReadDir(outside); len(names) != 0 {
+		t.Errorf("wrote through a symlink: %v", names)
 	}
 }
 

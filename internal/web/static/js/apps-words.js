@@ -60,7 +60,7 @@ export function verifyAt(x) {
 }
 
 export const MULTI_PART = 'VaporOS takes an archive in one file. Unpack it on your computer and add the folder instead.';
-export const INSTALL_HINT = 'If the installer offers DirectX or Visual C++, untick them: Proton has them. On a FitGirl setup with 16 GB of memory or less, tick its 2 GB limit.';
+export const INSTALL_HINT = "If the installer offers DirectX or Visual C++, untick them: Proton has them. Keep its folder on C: or D:, which are both this app's drive, and leave a memory limit it offers unticked.";
 
 // ERRORS: what a failed app, or one whose last step went wrong, says.
 const ERRORS = {

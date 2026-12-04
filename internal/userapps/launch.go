@@ -2,6 +2,7 @@ package userapps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/jasperaelvoet/vaporos/internal/config"
 	"github.com/jasperaelvoet/vaporos/internal/extensions"
@@ -24,6 +27,8 @@ const (
 	runBatRel     = ".vaporos/run.bat"
 	regRel        = ".vaporos/vaporos.reg"
 	filesDir      = "files"
+	driveDRel     = "pfx/dosdevices/d:" // the install run's second name for C:
+	driveDTarget  = "../drive_c"
 )
 
 const (
@@ -251,12 +256,64 @@ func installRun(a *App, root string) ([]string, string, error) {
 	if err := gamerfs.WriteFile(root, InstallingRel, nil, 0o644, -1, -1, gamerfs.DirPerm(0o755)); err != nil {
 		return nil, "", extensions.Refuse(CodeCantWrite, err)
 	}
+	if err := nameDriveD(root); err != nil {
+		log.Printf("apps: %s: naming its drive C: as D: too: %v", a.ID, err)
+	}
 	with := []string{cmdExe, "/c", dosPath(path.Join(root, runBatRel))}
 	if IsMSI(a.Installer) {
 		with = append(with, msiexecExe, "/i")
 	}
 	with = append(with, dosPath(path.Join(froot, rel)))
 	return with, filepath.Dir(filepath.Join(froot, rel)), nil
+}
+
+// nameDriveD gives the prefix a D: that is its C:, unless it has a D:
+// already. A setup that picks the first disk that is not the system's
+// (FitGirl's: `<drive>:\Games\<name>`) finds only Z: otherwise, which is /
+// in Proton's container, held in memory and gone with the run; with D:
+// its default folder is on the app's own drive. Proton makes the prefix
+// around a dosdevices folder that is there already.
+func nameDriveD(root string) error {
+	dir := path.Dir(driveDRel)
+	if err := gamerfs.MkdirAll(root, dir, 0o755, -1, -1); err != nil {
+		return err
+	}
+	dfd, err := openDirBeneath(root, dir)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dfd)
+	err = unix.Symlinkat(driveDTarget, dfd, path.Base(driveDRel))
+	if errors.Is(err, unix.EEXIST) {
+		return nil
+	}
+	return err
+}
+
+// openDirBeneath opens the folder rel beneath root, following no symlink
+// in rel.
+func openDirBeneath(root, rel string) (int, error) {
+	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, &os.PathError{Op: "open", Path: root, Err: err}
+	}
+	for _, name := range strings.Split(rel, "/") {
+		next, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		unix.Close(fd)
+		if err != nil {
+			return -1, &os.PathError{Op: "open", Path: path.Join(root, rel), Err: err}
+		}
+		fd = next
+	}
+	return fd, nil
+}
+
+// driveDIsC reports whether the prefix beneath rootfd has the D: that
+// nameDriveD makes.
+func driveDIsC(rootfd int) bool {
+	buf := make([]byte, len(driveDTarget)+1)
+	n, err := unix.Readlinkat(rootfd, driveDRel, buf)
+	return err == nil && string(buf[:n]) == driveDTarget
 }
 
 // playRun is the program the app starts, as a Unix path (Proton takes

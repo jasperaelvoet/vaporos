@@ -62,7 +62,7 @@ test('a card: its state word, line, bar and the Steam line', () => {
   assert.equal(W.look(app({ running: true })).plain, 'Installing');
   assert.equal(W.look(app()).line, 'Start Heroes 3 in Steam to run its installer in your stream.');
   assert.equal(W.look(app()).hint, W.INSTALL_HINT);
-  assert.match(W.INSTALL_HINT, /DirectX or Visual C\+\+.*FitGirl.*2 GB limit/);
+  assert.match(W.INSTALL_HINT, /DirectX or Visual C\+\+.*C: or D:.*memory limit.*unticked/);
   assert.equal(W.look(app({ phase: 'play', target: 'files/g.exe' })).hint, '');
   L = W.look(app({ steam: { status: 'pending' } }));
   assert.equal(L.pending, true);

@@ -37,7 +37,9 @@ var (
 	clsPoll   = 500 * time.Millisecond
 	clsLife   = 12 * time.Hour
 	clsSettle = time.Second // a file unchanged for this long is written
+	clsAlone  = 3 * time.Second
 	procDir   = "/proc"
+	clsSelf   = os.Getpid
 	clsNow    = time.Now
 )
 
@@ -159,31 +161,95 @@ func (l *installLog) line(format string, args ...any) {
 	unix.Write(fd, []byte(text))
 }
 
-// procStart is pid's start time (field 22 of /proc/<pid>/stat), false
-// when pid is gone or a zombie.
-func procStart(pid int) (uint64, bool) {
+// procStat is pid's parent and start time (fields 4 and 22 of
+// /proc/<pid>/stat), false when pid is gone or a zombie.
+func procStat(pid int) (ppid int, start uint64, ok bool) {
 	b, err := os.ReadFile(path.Join(procDir, strconv.Itoa(pid), "stat"))
 	if err != nil {
-		return 0, false
+		return 0, 0, false
 	}
 	i := bytes.LastIndexByte(b, ')')
 	if i < 0 {
-		return 0, false
+		return 0, 0, false
 	}
 	f := strings.Fields(string(b[i+1:]))
 	if len(f) < 20 || f[0] == "Z" || f[0] == "X" {
-		return 0, false
+		return 0, 0, false
 	}
-	start, err := strconv.ParseUint(f[19], 10, 64)
+	ppid, err = strconv.Atoi(f[1])
+	if err != nil {
+		return 0, 0, false
+	}
+	start, err = strconv.ParseUint(f[19], 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	return ppid, start, true
+}
+
+// procStart is pid's start time, false when pid is gone or a zombie.
+func procStart(pid int) (uint64, bool) {
+	_, start, ok := procStat(pid)
+	return start, ok
+}
+
+// otherChildren counts pid's running children other than self; false
+// when /proc cannot be listed.
+func otherChildren(pid, self int) (int, bool) {
+	ents, err := os.ReadDir(procDir)
 	if err != nil {
 		return 0, false
 	}
-	return start, true
+	n := 0
+	for _, e := range ents {
+		c, err := strconv.Atoi(e.Name())
+		if err != nil || c == self {
+			continue
+		}
+		if ppid, _, ok := procStat(c); ok && ppid == pid {
+			n++
+		}
+	}
+	return n, true
+}
+
+// leftAlone tells when the watcher is all that is left of the run. Steam
+// starts a tile under its reaper, which adopts every process of the run,
+// this watcher too, and ends only once all of them have: the watcher
+// would keep the tile running until clsLife. So once pid has had another
+// child and has had none for clsAlone, the run is over.
+type leftAlone struct {
+	pid, self int
+	seen      bool
+	checked   time.Time
+	since     time.Time
+}
+
+func (l *leftAlone) over() bool {
+	now := clsNow()
+	if now.Sub(l.checked) < clsPoll {
+		return false
+	}
+	l.checked = now
+	n, ok := otherChildren(l.pid, l.self)
+	switch {
+	case !ok:
+		l.since = time.Time{}
+	case n > 0:
+		l.seen, l.since = true, time.Time{}
+	case !l.seen:
+	case l.since.IsZero():
+		l.since = now
+	default:
+		return now.Sub(l.since) >= clsAlone
+	}
+	return false
 }
 
 // clsFix is `vos apps cls-fix`: it patches unarc.dll in p's root every
 // clsPoll, and as soon as a temp folder changes, until
-// pid is gone (or was reused), clsLife passed or ctx ends.
+// pid is gone (or was reused), only this process is left beneath it,
+// clsLife passed or ctx ends.
 func clsFix(ctx context.Context, p gamedrive.Place, pid int) error {
 	start, ok := procStart(pid)
 	if !ok {
@@ -198,8 +264,9 @@ func clsFix(ctx context.Context, p gamedrive.Place, pid int) error {
 	c.wake = newTempWaker()
 	defer c.wake.close()
 	until := clsNow().Add(clsLife)
+	alone := leftAlone{pid: pid, self: clsSelf()}
 	for {
-		if s, ok := procStart(pid); !ok || s != start || clsNow().After(until) {
+		if s, ok := procStart(pid); !ok || s != start || clsNow().After(until) || alone.over() {
 			return nil
 		}
 		c.pass()

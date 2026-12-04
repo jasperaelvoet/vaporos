@@ -150,6 +150,7 @@ type scanner struct {
 	rootfd int
 	dev    uint64 // the root's filesystem
 	left   int    // entries still to look at
+	dIsC   bool   // D: is the install run's second name for C: (driveDRel)
 	since  int64  // .vaporos/installing's mtime in ns, 0 without one
 	found  []scanFound
 }
@@ -182,6 +183,7 @@ func scan(ctx context.Context, a *App, p gamedrive.Place) (ScanResult, error) {
 	if err := unix.Fstat(fd, &rst); err == nil {
 		s.dev = uint64(rst.Dev)
 	}
+	s.dIsC = driveDIsC(fd)
 	if parts, st, err := resolveFold(fd, strings.Split(InstallingRel, "/")); err == nil && len(parts) > 0 && isRegStat(&st) {
 		s.since = mtimeNanos(&st)
 	}
@@ -433,8 +435,9 @@ func (s *scanner) ranked() []ScanCandidate {
 }
 
 // windowsPath maps a Windows path in the prefix to components relative
-// to the root: C:\ is pfx/drive_c/, Z:\ is /, which must lead into the
-// root. Other drives, UNC paths and anything leaving them give nothing.
+// to the root: C:\ is pfx/drive_c/, and so is D:\ while it is the install
+// run's second name for it; Z:\ is /, which must lead into the root.
+// Other drives, UNC paths and anything leaving them give nothing.
 func (s *scanner) windowsPath(p string) ([]string, bool) {
 	p = strings.ReplaceAll(p, "/", `\`)
 	if len(p) < 3 || p[1] != ':' || p[2] != '\\' {
@@ -444,13 +447,17 @@ func (s *scanner) windowsPath(p string) ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
-	switch p[0] {
-	case 'c', 'C':
+	drive := p[0] | 0x20
+	if drive == 'd' && s.dIsC {
+		drive = 'c'
+	}
+	switch drive {
+	case 'c':
 		if len(parts) == 0 {
 			return nil, false
 		}
 		return append([]string{"pfx", "drive_c"}, parts...), true
-	case 'z', 'Z':
+	case 'z':
 		rootParts := strings.Split(strings.TrimPrefix(s.root, "/"), "/")
 		if len(parts) <= len(rootParts) || !slices.Equal(parts[:len(rootParts)], rootParts) {
 			return nil, false
