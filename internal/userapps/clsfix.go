@@ -99,6 +99,7 @@ func settled(st *unix.Stat_t) bool {
 type clsFixer struct {
 	rootfd int
 	log    *installLog
+	wake   *tempWaker // nil: none
 	done   map[string]fileStamp
 	dlls   map[string]dllSeen
 }
@@ -120,6 +121,7 @@ func (c *clsFixer) pass() {
 		if err != nil {
 			continue
 		}
+		c.wake.watch(tfd)
 		c.folder(tfd, t)
 		names, _ := readNamesAt(tfd, maxTempNames)
 		slices.Sort(names)
@@ -131,6 +133,7 @@ func (c *clsFixer) pass() {
 			if err != nil {
 				continue
 			}
+			c.wake.watch(fd)
 			c.folder(fd, t+"/"+n)
 			unix.Close(fd)
 		}
@@ -138,14 +141,16 @@ func (c *clsFixer) pass() {
 	}
 }
 
-// folder patches the helpers in the folder dfd (rel from the root) whose
-// DLL names its mapping without Global\.
+// folder patches the unarc.dll in the folder dfd (rel from the root) and
+// the helpers whose DLL names its mapping without Global\.
 func (c *clsFixer) folder(dfd int, rel string) {
 	names, _ := readNamesAt(dfd, maxTempNames)
 	slices.Sort(names)
 	dlls, helpers := map[string][]string{}, map[string][]string{}
 	for _, n := range names {
-		if m := clsHelperRe.FindStringSubmatch(n); m != nil {
+		if unarcRe.MatchString(n) {
+			c.unarc(dfd, rel+"/"+n, n)
+		} else if m := clsHelperRe.FindStringSubmatch(n); m != nil {
 			helpers[strings.ToLower(m[1])] = append(helpers[strings.ToLower(m[1])], n)
 		} else if m := clsDLLRe.FindStringSubmatch(n); m != nil {
 			dlls[strings.ToLower(m[1])] = append(dlls[strings.ToLower(m[1])], n)
@@ -317,8 +322,9 @@ func procStart(pid int) (uint64, bool) {
 	return start, true
 }
 
-// clsFix is `vos apps cls-fix`: it patches the helpers in p's root every
-// clsPoll until pid is gone (or was reused), clsLife passed or ctx ends.
+// clsFix is `vos apps cls-fix`: it patches unarc.dll and the helpers in
+// p's root every clsPoll, and as soon as a temp folder changes, until
+// pid is gone (or was reused), clsLife passed or ctx ends.
 func clsFix(ctx context.Context, p gamedrive.Place, pid int) error {
 	start, ok := procStart(pid)
 	if !ok {
@@ -330,18 +336,16 @@ func clsFix(ctx context.Context, p gamedrive.Place, pid int) error {
 	}
 	defer unix.Close(rootfd)
 	c := newClsFixer(rootfd)
+	c.wake = newTempWaker()
+	defer c.wake.close()
 	until := clsNow().Add(clsLife)
-	tick := time.NewTicker(clsPoll)
-	defer tick.Stop()
 	for {
 		if s, ok := procStart(pid); !ok || s != start || clsNow().After(until) {
 			return nil
 		}
 		c.pass()
-		select {
-		case <-ctx.Done():
+		if !c.wake.wait(ctx, clsPoll) {
 			return nil
-		case <-tick.C:
 		}
 	}
 }

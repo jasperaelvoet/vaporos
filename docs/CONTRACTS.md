@@ -47,7 +47,7 @@ multi-call:
 | `vos ext coolercontrol prepare` / `fans snapshot` / `fans restore` | the steps of the CoolerControl extension's `coolercontrold.service`, as root (see Extensions, CoolerControl): exit 0, 1 on failure (a failed `prepare` stops the start), 2 on bad arguments |
 | `vos ext star-citizen fetch-installer --prefix DIR` | as `vapor` (it refuses as root), run by the star-citizen helper's install: downloads the RSI Launcher's installer that the publisher's `latest.yml` names into `DIR/installer/`, resuming and checking it, and prints `{"installer","version"}` (see Extensions, Star Citizen). DIR must be the prefix `state.json` records for a setup (not marked `removed`), its files in reach. When it refuses, the detail goes to stderr and then one line to stdout, `{"refused":"<code>"}` with one of its codes, which Install shows as that code's sentence; nothing else it prints reaches the card. Exit 0, 1 on failure, 2 on bad arguments |
 | `vos ext truckersmp sync\|mp ets2\|ats\|handoff ets2\|ats ID NONCE\|setup\|copy-profiles` | TruckersMP's own commands, as `vapor` only (exit 2 as root or on bad arguments; see Extensions, TruckersMP): `sync` brings the mod's files up to date and prints `{"bytes":N,"total":N}` lines (`total` 0 while the whole size is not known; exit 3 while another sync runs, 4 when the version API does not vouch for a wanted game's core library, 5 when the files do not fit, after a `{"short":N}` line); `mp` starts multiplayer through Steam; `handoff` is what `mp` runs in the transient unit; `setup` copies the injector into the home data area; `copy-profiles` copies the Linux builds' profiles into the Proton prefixes. Exit 0, or 1 with the reason as the last line on stderr |
-| `vos apps unpack --files-root R --archive=REL` / `installers --files-root R` / `verify --files-root R` / `scan --root R [--check REL]` / `cls-fix --root R --watch PID` / `purge --dir D` / `bsdtar` | Apps' own commands, as `vapor` only (exit 2 as root or on bad arguments), which vosd runs through `sysd.GamerCommand` (`sysd.AsGamer`'s `runuser`) so that root never reads an archive, a `.lnk` or a prefix's tree (see Apps). R must be the files root (`unpack`, `installers`, `verify`) or the root (`scan`, `cls-fix`) of an app apps.json records, REL is given in the `--archive=REL` form only, and D a trash folder (`.trash-<id>-<n>`) in a place's `apps/` folder, on a drive that is connected (as Apps, *Places*, judges it; each command judges the place it matched). `unpack` unpacks the archive `R/files/REL` (Apps, *Unpack*), with `{"bytes":N,"total":N}` progress lines on stderr (`total` 0 when only the bytes written are known), and prints `{"bytes":N}`, with `"installers":[…]` for an `installer-archive` app; `installers` lists an `installer-archive` app's `files/setup/` again and prints `{"bytes":N,"installers":[…]}`; `verify` checks an installing app's files against the MD5 lists among them (Apps, *Checking the files*), with `{"bytes":N,"total":N}` progress lines on stderr, and prints `{"checked":"ok|damaged|unchecked","damaged":[…],"files":N,"bytes":N}`; `cls-fix` is an install run's watcher (Apps, *Launch hook*, FitGirl's CLS helpers), which the launch hook starts detached, which prints nothing, appends to `R/.vaporos/install.log` and exits 0 once PID is gone (or after 12 hours); `scan` prints `{"candidates":[…],"used":N}` (Apps, *Scan*; each candidate with `"new":true` when it, or its `.lnk`, was modified after `.vaporos/installing`, which vosd's pick goes by and does not record), with `--check` only `{"candidate":{…}}` for the one program REL, which a person typed; `purge` deletes D (`rm -rf --one-file-system`, done in Go on descriptors) and prints `{}`, also when D is gone already; `bsdtar [--zip]` is `unpack`'s sandboxed re-exec (`/proc/self/exe apps bsdtar`, the archive as fd 3; Apps, *Unpack*), which only `unpack` runs, writes nothing to stderr and execs `/usr/bin/bsdtar` (exit 125 when its sandbox cannot be set up). When one refuses, it writes the detail to stderr and then `{"refused":"<code>"}` to stdout, one of its codes: `drive-not-connected` or `files-missing` (the place's judgement; `purge` only checks that the drive is mounted at its folder), `unpack`'s `bad-archive`, `udf-disc`, `multi-part`, `no-space` and `unpack-failed`, `installers`' `unpack-failed`, `verify`'s `verify-failed`, `scan`'s `scan-failed` and `--check`'s `not-a-program`, and `purge`'s `purge-failed`. Exit 0, 1 when it refuses or fails |
+| `vos apps unpack --files-root R --archive=REL` / `installers --files-root R` / `verify --files-root R` / `scan --root R [--check REL]` / `cls-fix --root R --watch PID` / `purge --dir D` / `bsdtar` | Apps' own commands, as `vapor` only (exit 2 as root or on bad arguments), which vosd runs through `sysd.GamerCommand` (`sysd.AsGamer`'s `runuser`) so that root never reads an archive, a `.lnk` or a prefix's tree (see Apps). R must be the files root (`unpack`, `installers`, `verify`) or the root (`scan`, `cls-fix`) of an app apps.json records, REL is given in the `--archive=REL` form only, and D a trash folder (`.trash-<id>-<n>`) in a place's `apps/` folder, on a drive that is connected (as Apps, *Places*, judges it; each command judges the place it matched). `unpack` unpacks the archive `R/files/REL` (Apps, *Unpack*), with `{"bytes":N,"total":N}` progress lines on stderr (`total` 0 when only the bytes written are known), and prints `{"bytes":N}`, with `"installers":[…]` for an `installer-archive` app; `installers` lists an `installer-archive` app's `files/setup/` again and prints `{"bytes":N,"installers":[…]}`; `verify` checks an installing app's files against the MD5 lists among them (Apps, *Checking the files*), with `{"bytes":N,"total":N}` progress lines on stderr, and prints `{"checked":"ok|damaged|unchecked","damaged":[…],"files":N,"bytes":N}`; `cls-fix` is an install run's watcher (Apps, *Launch hook*, FitGirl's CLS helpers and unarc.dll), which the launch hook starts detached, which prints nothing, appends to `R/.vaporos/install.log` and exits 0 once PID is gone (or after 12 hours); `scan` prints `{"candidates":[…],"used":N}` (Apps, *Scan*; each candidate with `"new":true` when it, or its `.lnk`, was modified after `.vaporos/installing`, which vosd's pick goes by and does not record), with `--check` only `{"candidate":{…}}` for the one program REL, which a person typed; `purge` deletes D (`rm -rf --one-file-system`, done in Go on descriptors) and prints `{}`, also when D is gone already; `bsdtar [--zip]` is `unpack`'s sandboxed re-exec (`/proc/self/exe apps bsdtar`, the archive as fd 3; Apps, *Unpack*), which only `unpack` runs, writes nothing to stderr and execs `/usr/bin/bsdtar` (exit 125 when its sandbox cannot be set up). When one refuses, it writes the detail to stderr and then `{"refused":"<code>"}` to stdout, one of its codes: `drive-not-connected` or `files-missing` (the place's judgement; `purge` only checks that the drive is mounted at its folder), `unpack`'s `bad-archive`, `udf-disc`, `multi-part`, `no-space` and `unpack-failed`, `installers`' `unpack-failed`, `verify`'s `verify-failed`, `scan`'s `scan-failed` and `--check`'s `not-a-program`, and `purge`'s `purge-failed`. Exit 0, 1 when it refuses or fails |
 | `vos index IMAGE` | writes `IMAGE.idx`, the block index of a root image (the build runs it; see "Block index") |
 | `vos steam prepare [--unwrap]` | as `vapor`, before every start of Steam and after every stop (`vos-gamescope.service`), and from vosd when `dispatcher` turns false and that unit is down or stops within 30 s: brings Steam's files in line with `/var/lib/vos/ext/steam.json` (compatibility tools, launch options through `vos ext launch`, shortcuts and their art, branches) within 5 s; `--unwrap` takes the dispatcher and VaporOS's compatibility tools back out, which vosd runs right before a restart or power off of its own whose next start goes back to a VaporOS built before extensions (see Extensions, Steam, Going back). Does nothing as root; exit 0, 2 on bad arguments |
 | `vos-generator` (argv[0], systemd generator symlink) | mount units and SSH from config.json; wants for the services of mounted extensions and the trial drop-in (see Units) |
@@ -2247,7 +2247,7 @@ of an add and removal both.
 | `.vaporos/start` | zero bytes, written by vosd when the app is added: the target of the Steam shortcut, which the launch hook always replaces |
 | `.vaporos/run.bat`, `.vaporos/vaporos.reg` | the install run's batch and registry files (the launch hook writes them) |
 | `.vaporos/installing` | touched by the launch hook at each install run; its modification time starts the end-of-install watch |
-| `.vaporos/install.log` | an install run's notes: a line per FitGirl CLS helper `vos apps cls-fix` patched, or could not (at most 64 KiB, then nothing more is written; see *Launch hook*) |
+| `.vaporos/install.log` | an install run's notes: a line per FitGirl CLS helper or `unarc.dll` `vos apps cls-fix` patched, or could not, and per `unarc.dll` it left as it is (at most 64 KiB, then nothing more is written; see *Launch hook*) |
 | `.vaporos/steam-<SteamGameId>.log` | Proton's log of the last install run (`PROTON_LOG`, see *Launch hook*), replaced by the next; vosd never reads it, it is there to tell over ssh why a setup failed |
 | `.vaporos-drive` | the marker, on a game drive |
 
@@ -2649,8 +2649,10 @@ and the key):
    unpack fails ("Unarc.dll returned an error code: -11 … archive data
    corrupted"). Inno writes these files into `%TEMP%\is-<…>.tmp\` when
    the setup starts, and the unpack starts them only after its wizard, so
-   `cls-fix` makes the pair agree before then. Every 500 ms it looks in
-   the root's `pfx/drive_c/users/steamuser/AppData/Local/Temp/`,
+   `cls-fix` makes the pair agree before then. Every 500 ms, and 20 ms
+   after inotify reports a file in one of these folders written and
+   closed, moved in or made (Linux; a watch on each folder it looked in),
+   it looks in the root's `pfx/drive_c/users/steamuser/AppData/Local/Temp/`,
    `pfx/drive_c/users/steamuser/Temp/` and `pfx/drive_c/windows/temp/`
    (when there, exact names, no symlink followed) and in each folder
    directly in them (at most 4096 names each): for each `cls-<m>.dll`
@@ -2667,9 +2669,34 @@ and the key):
    skips it until it changes). It exits once PID is gone (no
    `/proc/<PID>/stat`, a zombie, or another start time than when it
    began), after 12 hours, or on SIGTERM, and appends a line per helper
-   it patched, and per one it could not, to `.vaporos/install.log`
-   (opened `O_APPEND`, no symlink followed; at most 64 KiB, then it
-   writes no more).
+   or `unarc.dll` it patched, per one it could not, and per `unarc.dll`
+   it left as it is, to `.vaporos/install.log` (opened `O_APPEND`, no
+   symlink followed; at most 64 KiB, then it writes no more).
+
+   *FitGirl's unarc.dll.* The setup unpacks with FreeArc's `unarc.dll`
+   (32-bit), which sizes its buffers by reserving ever larger blocks of
+   address space: a binary search from 0 to 4 GiB per block, summed over
+   every block of 10 MiB or more, each held while the next is sought.
+   Under Wine the search can end on a try that failed, holding nothing,
+   so the sum finds the same block again until the thread's stack
+   overflows, and the setup stays at 0% (its log: thousands of
+   `allocate_virtual_memory out of memory`, then
+   `EXCEPTION_STACK_OVERFLOW`); its midpoint `(lo+hi)/2` also overflows
+   when a setup that may use 4 GiB reserves 2 GiB. Inno writes it into
+   the same `is-<…>.tmp\` under a second before it loads it. So in the
+   same looks, `cls-fix` patches each `unarc.dll` (case aside; a regular
+   file of at most 16 MiB, reached without a symlink, not waiting for it
+   to settle: Inno writes it front to back) where its bytes are exactly
+   these, in place (as for the helpers), and nowhere else: in the
+   search, both copies of `lea eax,[ebp+edi]; mov ebx,eax; shr ebx,1`
+   become `mov ebx,ebp; add ebx,edi; rcr ebx,1; nop` (the carry kept)
+   and its loop's end tries `lo` again after a failed try (it ends
+   holding its block unless `lo` fails too), and the sum stops at a
+   block it does not hold (`xor eax,eax; cmp [esi],eax; je`, then the
+   size test as `cmp word [esi+6],0x9f`). On Windows, where the search
+   always ends holding its block, the patched code gives the same
+   numbers. An `unarc.dll` with none of these bytes, once unchanged for
+   1 s, is noted and left as it is; one patched already is done.
 5. Phase `play`: without a `target` it refuses `choose-program`, and with a
    target that is not a regular file reached without a symlink
    `program-missing`. The argument becomes `<root>/<target>` (a Unix path,
