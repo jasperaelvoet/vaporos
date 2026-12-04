@@ -1,0 +1,151 @@
+{
+  "description": "Streaming: Disco Elysium's installer runs in the stream; VaporOS then finds what it installed.",
+  "patch": {
+    "sunshine": {
+      "streaming": true,
+      "session": {
+        "client": "Living room TV",
+        "mode": "3840x2160@60",
+        "hdr": true,
+        "app": "Steam",
+        "since": "@-25m"
+      }
+    },
+    "display": {
+      "state": "streaming",
+      "current": "3840x2160@60",
+      "steam_ui": "ok"
+    },
+    "apps": {
+      "apps": [
+        {
+          "id": "aq3x7kd2mwp",
+          "key": "aq3x7kd2mwp",
+          "name": "Heroes of Might and Magic 3",
+          "kind": "windows",
+          "source": "installer",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "state": "ready",
+          "phase": "play",
+          "error": "",
+          "files": [
+            {
+              "path": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe",
+              "size": 1546824,
+              "received": 1546824
+            },
+            {
+              "path": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740)-1.bin",
+              "size": 1021315072,
+              "received": 1021315072
+            }
+          ],
+          "bytes": 1022861896,
+          "received": 1022861896,
+          "installer": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe",
+          "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe",
+          "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
+          "args": [],
+          "candidates": [
+            {
+              "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe",
+              "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
+              "args": [],
+              "label": "Heroes of Might and Magic 3 Complete",
+              "from": "start-menu"
+            },
+            {
+              "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/HD_Launcher.exe",
+              "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
+              "args": [],
+              "label": "HoMM 3 HD Launcher",
+              "from": "desktop"
+            }
+          ],
+          "used": 2318000000,
+          "steam": {
+            "status": "added",
+            "gameid": "15272261147437301760"
+          },
+          "running": false,
+          "job": null
+        },
+        {
+          "id": "ag3wq5nbtke",
+          "key": "ag3wq5nbtke",
+          "name": "Disco Elysium",
+          "kind": "windows",
+          "source": "installer",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "state": "ready",
+          "phase": "install",
+          "error": "",
+          "files": [
+            {
+              "path": "setup_disco_elysium_the_final_cut_d7f8e4c5_(64bit)_(47591).exe",
+              "size": 3412224,
+              "received": 3412224
+            },
+            {
+              "path": "setup_disco_elysium_the_final_cut_d7f8e4c5_(64bit)_(47591)-1.bin",
+              "size": 4293918720,
+              "received": 4293918720
+            },
+            {
+              "path": "setup_disco_elysium_the_final_cut_d7f8e4c5_(64bit)_(47591)-2.bin",
+              "size": 1843621532,
+              "received": 1843621532
+            }
+          ],
+          "bytes": 6140952476,
+          "received": 6140952476,
+          "installer": "setup_disco_elysium_the_final_cut_d7f8e4c5_(64bit)_(47591).exe",
+          "target": "",
+          "workdir": "",
+          "args": [],
+          "candidates": [],
+          "used": 0,
+          "steam": {
+            "status": "added",
+            "gameid": "12168167727181070336"
+          },
+          "running": true,
+          "job": null
+        }
+      ]
+    }
+  },
+  "events": [
+    [
+      "session.begin",
+      {
+        "client": "Living room TV",
+        "mode": "3840x2160@60",
+        "hdr": true,
+        "app": "Steam",
+        "since": "@-25m",
+        "screen": {
+          "id": "27eddd2e84ba",
+          "name": "Living room TV",
+          "kind": "tv",
+          "kind_from": "name",
+          "ui_scale": 2.55,
+          "game_dpi": 192
+        }
+      }
+    ]
+  ],
+  "expect": {
+    "hero": "streaming",
+    "restart": [],
+    "cards": []
+  }
+}

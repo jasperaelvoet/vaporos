@@ -39,6 +39,7 @@ type devFake struct {
 	stage      *fakeStageRun     // the running update stage
 	installing bool              // an install job runs
 	installed  *devBoot          // what the ISO boots once the install is done
+	appsGone   map[string]bool   // apps removed this boot: their chunks answer 410
 	ctx        context.Context   // the world's lifetime
 	routes     []fakeRoute
 }
@@ -68,6 +69,7 @@ func newDevFake(d *devServer, w *devWorld, p *fakePreset, docs map[string]any, i
 	f := &devFake{
 		d: d, preset: p, installer: installer, docs: docs, ctx: context.Background(),
 		errs: map[string]fakeError{}, lat: map[string]time.Duration{}, guessFrom: map[string]string{},
+		appsGone:  map[string]bool{},
 		booted:    now.Add(-time.Duration(asNum(asObj(docs["system"])["uptime_s"])) * time.Second),
 		idleSince: now.Add(-time.Duration(p.Sim.IdleSeconds) * time.Second),
 		restMode:  asObj(docs["display"])["current"],
@@ -101,6 +103,7 @@ func (f *devFake) routeTable(add fakeAdder) {
 	f.storageRoutes(add)
 	f.powerRoutes(add)
 	f.extensionsRoutes(add)
+	f.appsRoutes(add)
 	f.statusRoutes(add)
 }
 
@@ -182,6 +185,7 @@ func (f *devFake) start(ctx context.Context) {
 	go f.powerLoop(ctx)
 	f.mu.Lock()
 	f.resumeExtInstallsLocked()
+	f.resumeAppsLocked()
 	f.mu.Unlock()
 	if s := f.preset.Sim.Stage; s != nil {
 		f.mu.Lock()
@@ -224,7 +228,8 @@ func (f *devFake) emitLocked(topic string, data any) {
 
 // followLocked is what the real services do when an event is published:
 // Sunshine and the display follow a session (sunshine.go onEvent,
-// display/modeswitch.go), Sunshine's pairings follow pairing.state and
+// display/modeswitch.go) and Steam's start adds Apps' pending tiles
+// (appsSteamStartedLocked), Sunshine's pairings follow pairing.state and
 // whether it runs sunshine.state, and the update state follows update.state.
 //
 // A session.begin's screen is the display's alone: GET /status stream
@@ -252,6 +257,7 @@ func (f *devFake) followLocked(topic string, data any) {
 		}
 		f.rememberDeviceLocked(asStr(m["client"]), asStr(m["mode"]), m["hdr"] == true)
 		f.screenBeginLocked(stream)
+		f.appsSteamStartedLocked() // the session starts Steam, and prepare adds the pending tiles
 		f.powerCheckLocked(time.Now(), false)
 	case "session.end":
 		f.stream, f.resumed = nil, false
@@ -339,6 +345,7 @@ func (f *devFake) bootState(change func(docs map[string]any)) *devBoot {
 	if !f.installer {
 		bootNext(docs)
 		bootExtensions(docs)
+		bootApps(docs)
 	}
 	if change != nil {
 		change(docs)

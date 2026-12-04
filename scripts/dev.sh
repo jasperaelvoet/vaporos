@@ -876,6 +876,7 @@ cmd_test() {
     # Serve build 1 (its extension images included) for vos ext fetch.
     stage_update
     vm_add_core_extensions
+    vm_checks apps --password "$ADMIN_PASS"
     # While build 1 is served: the rest of the test runs with it added.
     vm_add_coolercontrol
 

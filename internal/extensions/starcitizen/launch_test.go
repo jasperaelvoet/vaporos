@@ -221,8 +221,8 @@ func TestLaunchLinksDriveC(t *testing.T) {
 func TestLaunchSystemDrive(t *testing.T) {
 	b := newBox(t)
 	p, _ := placeFor("/var")
-	b.made(p.Prefix(), sysUUID)
-	l := &extensions.Launch{Shortcut: "star-citizen/launcher", Argv: steamLine(p.Prefix()+"/installer/RSI Launcher-Setup-2.17.0.exe", false)}
+	b.made(p.Dir(), sysUUID)
+	l := &extensions.Launch{Shortcut: "star-citizen/launcher", Argv: steamLine(p.Dir()+"/installer/RSI Launcher-Setup-2.17.0.exe", false)}
 	if err := (helper{}).LaunchHook(context.Background(), l); err != nil {
 		t.Fatal(err)
 	}
@@ -283,17 +283,17 @@ func TestLaunchRefuses(t *testing.T) {
 
 	// Nothing recorded, in either place.
 	sys, _ := placeFor("/var")
-	writeFile(t, filepath.Join(sys.Prefix(), markerName), sysUUID+"\n")
+	writeFile(t, filepath.Join(sys.Dir(), markerName), sysUUID+"\n")
 	must(t, os.Remove(statePath(dataDir())))
 	refused("nothing recorded", start(setup), codeFilesElsewhere)
-	refused("nothing recorded, the other place", start(sys.Prefix()+"/installer/RSI Launcher-Setup-2.17.0.exe"), codeFilesElsewhere)
+	refused("nothing recorded, the other place", start(sys.Dir()+"/installer/RSI Launcher-Setup-2.17.0.exe"), codeFilesElsewhere)
 
 	// The system drive's files are gone.
 	b = newBox(t)
 	sys, _ = placeFor("/var")
-	b.made(sys.Prefix(), sysUUID)
-	must(t, os.Remove(filepath.Join(sys.Prefix(), markerName)))
-	refused("system drive", start(sys.Prefix()+"/installer/RSI Launcher-Setup-2.17.0.exe"), codeFilesMissing)
+	b.made(sys.Dir(), sysUUID)
+	must(t, os.Remove(filepath.Join(sys.Dir(), markerName)))
+	refused("system drive", start(sys.Dir()+"/installer/RSI Launcher-Setup-2.17.0.exe"), codeFilesMissing)
 }
 
 // A newer installer replaced the one Steam's shortcut names: the first

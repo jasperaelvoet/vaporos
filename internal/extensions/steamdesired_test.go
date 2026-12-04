@@ -128,8 +128,9 @@ func TestSteamDesired(t *testing.T) {
 		// ETS2 Multiplayer has no target yet, so it is left out.
 		Shortcuts: []SteamShortcut{{Owner: "star-citizen", Key: "launcher", Name: "Star Citizen", Exe: scExe, StartDir: scPrefix,
 			CompatTool: "proton-cachyos-slr", Art: filepath.Join(config.ExtMountedLibDir, "star-citizen", "art")}},
-		Release: []SteamRelease{},
-		Owners:  []string{"proton", "star-citizen", "truckersmp"}}
+		Release:  []SteamRelease{},
+		Owners:   []string{"apps", "proton", "star-citizen", "truckersmp"},
+		Complete: []string{}}
 	if got := loadDesired(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("steam.json:\n%+v\nwant\n%+v", got, want)
 	}
@@ -244,7 +245,7 @@ func TestSteamDesiredWithNothingMounted(t *testing.T) {
 	d := loadDesired(t)
 	// Still wanted: nothing is released, prepare keeps what it set.
 	if d.Set != "" || len(d.Apps)+len(d.Shortcuts)+len(d.Release) != 0 || d.DefaultCompatTool != "" ||
-		!slices.Equal(d.Owners, []string{"proton", "star-citizen", "truckersmp"}) {
+		!slices.Equal(d.Owners, []string{"apps", "proton", "star-citizen", "truckersmp"}) {
 		t.Errorf("skip-once: %+v", d)
 	}
 }
@@ -259,7 +260,7 @@ func TestSteamOwners(t *testing.T) {
 	// A trial with Star Citizen fell back to a set without it: it is
 	// still wanted, so its shortcut stays.
 	e.report(store.BootReport{Mode: store.ModeEnabled, Set: "2", Mounted: mountedAs(proton, tmp)})
-	if d := loadDesired(t); len(d.Shortcuts) != 0 || !slices.Equal(d.Owners, []string{"proton", "star-citizen", "truckersmp"}) {
+	if d := loadDesired(t); len(d.Shortcuts) != 0 || !slices.Equal(d.Owners, []string{"apps", "proton", "star-citizen", "truckersmp"}) {
 		t.Errorf("fallback: %+v", d)
 	}
 	// Mounted, with no target for its only shortcut yet: listed nowhere
@@ -277,11 +278,11 @@ func TestSteamOwners(t *testing.T) {
 	e.report(store.BootReport{Mode: store.ModeEnabled, Set: "3", Mounted: mountedAs(proton, tmp, sc)})
 	writeFile(t, config.ExtWantedPath(), "gone-from-catalog\ntruckersmp\n")
 	if d := loadDesired(t); len(d.Shortcuts) != 0 ||
-		!slices.Equal(d.Owners, []string{"gone-from-catalog", "proton", "star-citizen", "truckersmp"}) {
+		!slices.Equal(d.Owners, []string{"apps", "gone-from-catalog", "proton", "star-citizen", "truckersmp"}) {
 		t.Errorf("removed: %+v", d)
 	}
 	e.report(store.BootReport{Mode: store.ModeEnabled, Set: "4", Mounted: mountedAs(proton, tmp)})
-	if d := loadDesired(t); !slices.Equal(d.Owners, []string{"gone-from-catalog", "proton", "truckersmp"}) {
+	if d := loadDesired(t); !slices.Equal(d.Owners, []string{"apps", "gone-from-catalog", "proton", "truckersmp"}) {
 		t.Errorf("after the restart: %+v", d.Owners)
 	}
 	// wanted cannot be read: nothing is known, so prepare removes none.
@@ -298,20 +299,20 @@ func TestSteamOwners(t *testing.T) {
 	}
 }
 
-// Owners known to be none are [], which prepare reads as "none stays";
-// only an unknown wanted gives null.
+// With no extension known, owners is apps alone: its tiles stay while it
+// is not complete. Only an unknown wanted gives null.
 func TestSteamOwnersNone(t *testing.T) {
 	e := newEnv(t)
 	e.catalog(newImage(t, "coolercontrol", "", 100, false))
 	e.report(store.BootReport{Mode: store.ModeOff, Reason: store.ReasonSkipOnce})
 	writeFile(t, config.ExtWantedPath(), "")
 	d := loadDesired(t)
-	if d.Owners == nil || len(d.Owners) != 0 {
+	if !slices.Equal(d.Owners, []string{"apps"}) {
 		t.Fatalf("owners %#v", d.Owners)
 	}
 	b, err := marshalSteamDesired(d)
 	must(t, err)
-	if !strings.Contains(string(b), `"owners": []`) {
+	if !strings.Contains(string(b), "\"owners\": [\n    \"apps\"\n  ],\n  \"complete\": []") {
 		t.Errorf("steam.json:\n%s", b)
 	}
 }
@@ -324,7 +325,7 @@ func TestOwnersAloneRestartNothing(t *testing.T) {
 	e, _ := steamBox(t)
 	s, _ := e.service()
 	var restarts []string
-	s.SetSteamRestarter(func(reason string) { restarts = append(restarts, reason) })
+	s.SetSteamRestarter(func(reason string, _ bool) { restarts = append(restarts, reason) })
 	if _, err := s.SyncSteam(); err != nil || len(restarts) != 1 {
 		t.Fatalf("first sync: %v, restarts %q", err, restarts)
 	}
@@ -497,7 +498,7 @@ func TestSyncSteam(t *testing.T) {
 	e, _ := steamBox(t)
 	s, _ := e.service()
 	var restarts []string
-	s.SetSteamRestarter(func(reason string) { restarts = append(restarts, reason) })
+	s.SetSteamRestarter(func(reason string, _ bool) { restarts = append(restarts, reason) })
 
 	changed, err := s.SyncSteam()
 	if err != nil || !changed || len(restarts) != 1 {
@@ -536,7 +537,7 @@ func TestRemoveSyncsSteam(t *testing.T) {
 	s, _ := e.service()
 	s.cc.systemctl = func(context.Context, bool, ...string) error { return nil }
 	var restarts []string
-	s.SetSteamRestarter(func(reason string) { restarts = append(restarts, reason) })
+	s.SetSteamRestarter(func(reason string, _ bool) { restarts = append(restarts, reason) })
 	if _, err := s.SyncSteam(); err != nil {
 		t.Fatal(err)
 	}
@@ -574,7 +575,7 @@ func watching(t *testing.T, s *Service, syncs int) (topics func() []string, rest
 		defer mu.Unlock()
 		published = append(published, topic)
 	}
-	s.SetSteamRestarter(func(reason string) {
+	s.SetSteamRestarter(func(reason string, _ bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		asked = append(asked, reason)
@@ -763,7 +764,7 @@ func TestActionSyncsSteam(t *testing.T) {
 	withHelper(t, "truckersmp", branchHelper{beta: &beta})
 	s, _ := e.service()
 	var restarts []string
-	s.SetSteamRestarter(func(reason string) { restarts = append(restarts, reason) })
+	s.SetSteamRestarter(func(reason string, _ bool) { restarts = append(restarts, reason) })
 	if _, err := s.SyncSteam(); err != nil {
 		t.Fatal(err)
 	}

@@ -169,3 +169,19 @@ test('scripts run on the clock and a preset resets them', () => {
   e.advance(1000);
   assert.equal(e.state().docs.sunshine.streaming, false);
 });
+
+test("an upload's chunk goes through fetch as a Blob, counted in bytes", async () => {
+  const e = createEngine(fixtures, { preset: 'apps-empty', clock: virtualClock() });
+  const { csrf } = e.signIn();
+  const T = transport(e);
+  const json = { 'Content-Type': 'application/json', 'X-VOS-CSRF': csrf };
+  const add = await T.fetch('/api/v1/apps', { method: 'POST', headers: json, body: JSON.stringify({ name: 'Game', source: 'exe', disk: '/var', files: [{ path: 'game.exe', size: 6 }] }) });
+  assert.equal(add.status, 201);
+  const { id } = await add.json();
+  const put = (off, body) => T.fetch(`/api/v1/apps/${id}/files/0?offset=${off}`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', 'X-VOS-CSRF': csrf }, body });
+  // "é" is two bytes: the box counts bytes, not characters.
+  assert.deepEqual(await (await put(0, new Blob(['aé']))).json(), { received: 3 });
+  assert.deepEqual(await (await put(3, new Uint8Array([1, 2, 3]))).json(), { received: 6 });
+  const fin = await T.fetch(`/api/v1/apps/${id}/finish`, { method: 'POST', headers: json, body: '{}' });
+  assert.equal((await fin.json()).job.kind, 'scan');
+});

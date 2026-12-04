@@ -123,9 +123,18 @@ func Poweroff(ctx context.Context) error { return Systemctl(ctx, "poweroff") }
 // gamescope, say) with our output pipe. `runuser -u` keeps the command in
 // runuser's process group (no setsid), so the group kill reaches it.
 func AsGamer(ctx context.Context, name string, args ...string) (string, error) {
+	return run(GamerCommand(ctx, name, args...))
+}
+
+// GamerCommand is AsGamer's command, for a caller that reads its stdout
+// and stderr apart (`vos apps`' progress lines); ctx ending kills its
+// process group.
+func GamerCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
 	full := append([]string{"-u", config.GamerUser, "--", "env",
 		"XDG_RUNTIME_DIR=" + config.GamerRuntimeDir, "HOME=" + config.GamerHome, name}, args...)
-	return run(groupCommand(ctx, "runuser", full...))
+	cmd := groupCommand(ctx, "runuser", full...)
+	cmd.WaitDelay = waitDelay
+	return cmd
 }
 
 // WaitFor polls f every interval until it returns true or timeout passes.

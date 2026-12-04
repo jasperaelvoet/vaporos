@@ -75,6 +75,10 @@ export function icon(name) {
   return svg;
 }
 
-export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// sleep waits ms; an abort of signal ends the wait at once.
+export const sleep = (ms, signal) => new Promise((r) => {
+  const t = setTimeout(r, ms);
+  if (signal) signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true });
+});
 
 export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;

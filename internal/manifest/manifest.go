@@ -103,8 +103,9 @@ var (
 )
 
 // reservedExtensionIDs are the words vosd's routes use where an extension
-// id goes (POST /extensions/skip-once), so no extension can take them.
-var reservedExtensionIDs = []string{"skip-once"}
+// id goes (POST /extensions/skip-once), and the shortcut owner built into
+// vos (apps), so no extension can take them.
+var reservedExtensionIDs = []string{"apps", "skip-once"}
 
 // ValidExtensionID reports whether id can name an extension: it becomes a
 // file name, a mount point, a word in the initramfs's catalog and a path

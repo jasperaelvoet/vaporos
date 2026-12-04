@@ -198,3 +198,67 @@ func TestRunRecoversAFrozenStream(t *testing.T) {
 		return followed == 2
 	})
 }
+
+// A person's Steam restart during a session takes gamescope's picture away
+// on purpose: until steam.restarted (or its window ends) plane errors are
+// no frozen stream, and the stream goes on.
+func TestRunQuietDuringAPlannedSteamRestart(t *testing.T) {
+	h := newHarness(t)
+	h.s.pollEvery = 10 * time.Millisecond
+	clock := &fakeClock{t: time.Date(2026, 9, 29, 21, 0, 0, 0, time.UTC)}
+	h.s.now = clock.now
+	writeCreds(t, h.f.user, h.f.pass)
+	writeState(t, h.f.user)
+	if _, err := h.s.writeConf(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.writeApps(); err != nil {
+		t.Fatal(err)
+	}
+	lines := make(chan string)
+	followed := make(chan struct{}, 1)
+	h.s.follow = func(ctx context.Context) (<-chan string, error) {
+		select {
+		case followed <- struct{}{}:
+			return lines, nil
+		default:
+			return make(chan string), nil
+		}
+	}
+	hub := events.NewHub()
+	h.s.subscribe = hub.Subscribe
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { h.s.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	h.f.setBusy(true)
+	hub.Publish("session.begin", map[string]any{"client": "iPhone", "mode": "2556x1179@120", "hdr": false})
+	<-followed
+	hub.Publish("steam.restarting", map[string]string{"until": clock.now().Add(2 * time.Minute).Format(time.RFC3339Nano)})
+	waitFor(t, "quiet window", func() bool { return h.s.planeQuiet().After(clock.now()) })
+	closed := func() bool {
+		h.f.mu.Lock()
+		defer h.f.mu.Unlock()
+		return h.f.closed > 0
+	}
+	send := func(n int) {
+		for range n {
+			clock.add(16 * time.Millisecond)
+			select {
+			case lines <- fbError:
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}
+	send(400) // 6.4 s without a picture
+	if closed() {
+		t.Fatal("a planned Steam restart ended the stream")
+	}
+	hub.Publish("steam.restarted", struct{}{})
+	waitFor(t, "quiet window over", func() bool { return h.s.planeQuiet().IsZero() })
+	for i := 0; i < 300 && !closed(); i++ {
+		send(1)
+	}
+	waitFor(t, "recovery", closed)
+}

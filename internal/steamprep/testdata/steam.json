@@ -56,6 +56,24 @@
       ],
       "compat_tool": "",
       "art": ""
+    },
+    {
+      "owner": "apps",
+      "key": "aq3x7kd2mwp-1",
+      "name": "Heroes of Might and Magic 3",
+      "exe": "/var/mnt/games/VaporOS/apps/aq3x7kd2mwp/.vaporos/start",
+      "start_dir": "/var/mnt/games/VaporOS/apps/aq3x7kd2mwp",
+      "compat_tool": "proton-cachyos-slr",
+      "art": ""
+    },
+    {
+      "owner": "apps",
+      "key": "bz7tq2rkxva",
+      "name": "Tiny Game (portable)",
+      "exe": "/var/home/vapor/.local/share/vaporos/apps/bz7tq2rkxva/.vaporos/start",
+      "start_dir": "/var/home/vapor/.local/share/vaporos/apps/bz7tq2rkxva",
+      "compat_tool": "proton-cachyos-slr",
+      "art": ""
     }
   ],
   "release": [
@@ -64,9 +82,13 @@
     }
   ],
   "owners": [
+    "apps",
     "coolercontrol",
     "proton",
     "star-citizen",
     "truckersmp"
+  ],
+  "complete": [
+    "apps"
   ]
 }

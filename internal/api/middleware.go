@@ -185,6 +185,14 @@ func localNetwork(ip netip.Addr) bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
+// LocalSource reports whether r comes from loopback, a private, link-local
+// or ULA address, whatever web.allow_public says: what only the local
+// network may do (uploading an app).
+func LocalSource(r *http.Request) bool {
+	ip, ok := remoteIP(r)
+	return ok && localNetwork(ip)
+}
+
 func (s *Server) sourceAllowed(r *http.Request) bool {
 	if ip, ok := remoteIP(r); ok && localNetwork(ip) {
 		return true

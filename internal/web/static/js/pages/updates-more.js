@@ -121,7 +121,11 @@ export function start() {
   byId('upd-back').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const v = S.u && S.u.other_slot && S.u.other_slot.version;
-    if (!v || !(await ask({ id: 'rollback', vars: { v } }))) return;
+    if (!v) return;
+    // vosd can't tell whether that version has Apps: with apps, the dialog says what may happen.
+    const apps = await api('GET', '/apps', undefined, { passive: true }).catch(() => null);
+    const id = apps && Array.isArray(apps.apps) && apps.apps.length ? 'rollback-apps' : 'rollback';
+    if (!(await ask({ id, vars: { v } }))) return;
     const ok = await busy(btn, () => api('POST', '/update/rollback', {}), (err) => fail(err, { v }));
     if (ok === undefined) {
       refresh(0);

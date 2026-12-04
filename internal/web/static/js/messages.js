@@ -59,14 +59,39 @@ const RULES = [
   ['POST', '/auth/login', 503, '', 'VaporOS is busy checking other sign-ins. Try again in a moment.'],
   ['POST', '/auth/setup', 403, '', "That setup code isn't right. Use the code on the screen connected to the PC."],
   ['POST', '/install/reboot', 409, '', 'The install is still running.'],
+  ['*', '/apps*', 503, '', "VaporOS can't read its list of apps right now. Try again in a moment."],
+  ['POST', '/apps', 403, 'only from the local network', 'Apps can only be added from your home network.'],
+  ['PUT', '/apps/{x}/files/{x}', 403, 'only from the local network', 'Apps can only be added from your home network.'],
+  ['PUT', '/apps/{x}', 400, 'part of wine', "That's part of Wine, not the app. Choose the app's own .exe."],
+  ['PUT', '/apps/{x}', 400, 'arguments:', "VaporOS can't pass these arguments. Use at most 16 words, without % or control characters."],
+  ['PUT', '/apps/{x}', 400, 'target:', "VaporOS can't start that program. Use an .exe under pfx/drive_c/ or files/."],
+  ['PUT', '/apps/{x}/files/{x}', 410, '', 'This app was removed.'],
+  ['*', '/apps/{x}*', 404, '', "This app isn't in VaporOS any more."],
 ];
 
+// APPS: the codes Apps refuses with ({"reason"} or {"code"}, docs/CONTRACTS.md).
+const APPS = {
+  'too-many': 'Two apps are uploading already. Add this one once one of them is done.',
+  'no-proton': "Apps need CachyOS Proton, which isn't ready. Check Extensions.",
+  drive: "That drive can't take apps right now. Choose another one.",
+  'no-space': 'The drive is out of space. Free up space, then try again.',
+  incomplete: 'Some files are still missing. Choose them to go on.',
+  'not-streaming': 'Start a stream in Moonlight first, then press Start.',
+  'not-in-steam-yet': "Its tile isn't in Steam yet. Restart Steam first.",
+  'game-running': 'A game is running. Quit it first.',
+  running: "It's running. Quit it in Steam first.",
+  'not-ready': "It isn't set up yet.",
+  'not-deleted': 'Its tile is still in Steam.',
+  busy: 'VaporOS is still working on this app. Try again in a moment.',
+  'drive-not-connected': "Its drive isn't connected. Connect it, then go on.",
+  'files-missing': 'Its files are missing from its drive. Remove it and add it again.',
+};
+
+// {x} is one segment and * anything after.
 function pathMatches(pattern, path) {
   path = String(path || '').split('?')[0];
-  if (pattern.endsWith('*')) return path.startsWith(pattern.slice(0, -1));
-  const a = pattern.split('/');
-  const b = path.split('/');
-  return a.length === b.length && a.every((seg, i) => seg === '{x}' || seg === b[i]);
+  const re = pattern.split('{x}').map((s) => s.replace(/[.+?^$()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')).join('[^/]+');
+  return new RegExp(`^${re}$`).test(path);
 }
 
 // isDecodeError spots the server's words for a body it could not read.
@@ -87,6 +112,7 @@ export function messageFor(err, req = {}, vars = {}) {
   }
   const method = String(req.method || 'GET').toUpperCase();
   const lower = text.toLowerCase();
+  if (/^\/apps(\/|$)/.test(String(req.path || '')) && Object.hasOwn(APPS, text)) return APPS[text];
   for (const [m, p, s, sub, copy] of RULES) {
     if ((m === '*' || m === method) && s === status && pathMatches(p, req.path) && (!sub || lower.includes(sub.toLowerCase()))) {
       return fill(copy, { reason: text, ...vars });

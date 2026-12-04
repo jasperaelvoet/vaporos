@@ -1,0 +1,13 @@
+{
+  "description": "No apps yet: System › Apps shows what it can take.",
+  "patch": {
+    "apps": {
+      "apps": []
+    }
+  },
+  "expect": {
+    "hero": "ready",
+    "restart": [],
+    "cards": []
+  }
+}

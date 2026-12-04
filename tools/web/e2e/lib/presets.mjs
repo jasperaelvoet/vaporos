@@ -18,6 +18,7 @@ export const ROUTES = {
     system: '/advanced',
     storage: '/storage',
     extensions: '/advanced',
+    apps: '/advanced',
     updates: '/updates',
     power: '/power',
     settings: '/advanced',
@@ -34,6 +35,7 @@ export const ROUTES = {
     system: '/system',
     storage: '/system/storage',
     extensions: '/system/extensions',
+    apps: '/system/apps',
     updates: '/system/updates',
     power: '/system/power',
     settings: '/system/settings',
@@ -47,7 +49,7 @@ export const ROUTES = {
 // Every signed-in page of a UI, in navigation order.
 export const APP_TOPICS = {
   legacy: ['home', 'devices', 'stream', 'screen', 'storage', 'updates', 'power', 'system'],
-  next: ['home', 'devices', 'screen', 'system', 'updates', 'power', 'storage', 'extensions', 'settings', 'logs', 'about'],
+  next: ['home', 'devices', 'screen', 'system', 'updates', 'power', 'storage', 'extensions', 'apps', 'settings', 'logs', 'about'],
 };
 
 const ALL = '*';
@@ -115,6 +117,13 @@ export const PRESETS = [
   { name: 'extensions-installing', group: 'extensions', topics: ['home', 'system', 'extensions'] },
   { name: 'extensions-restart', group: 'extensions', topics: ['home', 'system', 'extensions'] },
   { name: 'extensions-attention', group: 'extensions', topics: ['home', 'system', 'extensions'] },
+  // GET /apps (internal/web/fixtures/base/apps.json): none yet, an upload
+  // and an unpack, an installer running in the stream, and apps that need
+  // a choice.
+  { name: 'apps-empty', group: 'apps', topics: ['system', 'apps'] },
+  { name: 'apps-uploading', group: 'apps', topics: ['system', 'apps'] },
+  { name: 'apps-installing', group: 'apps', topics: ['home', 'system', 'apps'] },
+  { name: 'apps-pick', group: 'apps', topics: ['system', 'apps'] },
   {
     name: 'installer-code',
     group: 'installer',

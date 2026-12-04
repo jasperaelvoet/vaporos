@@ -91,6 +91,16 @@ func ExtPortsPath() string       { return filepath.Join(ExtDir(), "ports") }
 func ExtBootPath() string        { return filepath.Join(RunDir, "extensions.json") }
 func ExtLockPath() string        { return filepath.Join(RunDir, "ext.lock") }
 
+// Apps (docs/CONTRACTS.md "Apps"): an app's root is <id> beneath
+// AppsGamerSubdir in GamerHome on the system drive, or beneath
+// AppsDriveSubdir at a game drive's mount point.
+var (
+	AppsGamerSubdir = ".local/share/vaporos/apps"
+	AppsDriveSubdir = "VaporOS/apps"
+)
+
+func AppsFile() string { return filepath.Join(StateDir, "apps.json") }
+
 // ExtTrialOKPath holds the name of the set whose trial passed vos health on
 // this boot, so vosd can still promote it when health could not.
 func ExtTrialOKPath() string { return filepath.Join(RunDir, "ext-trial-ok") }

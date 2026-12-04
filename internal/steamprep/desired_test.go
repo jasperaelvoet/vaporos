@@ -103,7 +103,7 @@ func TestGoldenSteamJSON(t *testing.T) {
 	if err != nil || len(logs) != 0 {
 		t.Fatalf("%v %q", err, logs)
 	}
-	if d.Set != "3" || !d.Dispatcher || d.DefaultCompatTool != "proton-cachyos-slr" || len(d.Apps) != 3 || len(d.Shortcuts) != 2 {
+	if d.Set != "3" || !d.Dispatcher || d.DefaultCompatTool != "proton-cachyos-slr" || len(d.Apps) != 3 || len(d.Shortcuts) != 4 {
 		t.Fatalf("%+v", d)
 	}
 	if b := d.Apps[0].Beta; b == nil || *b != (BetaWant{Branch: "temporary_1_61", Request: "20261002T200000.000000000"}) || d.Apps[0].keepBranch {
@@ -126,7 +126,16 @@ func TestGoldenSteamJSON(t *testing.T) {
 	if r := d.releases(); len(r) != 1 || !r[292030] {
 		t.Errorf("release %v", r)
 	}
-	if len(d.Owners) != 4 || !d.keeps("coolercontrol") || d.keeps("nobody") {
+	if len(d.Owners) != 5 || !d.keeps("coolercontrol") || d.keeps("nobody") {
 		t.Errorf("owners %q", d.Owners)
+	}
+	// apps is complete: a tile it does not list goes, owned and named as
+	// it is.
+	if sc := d.Shortcuts[2]; sc.Ref() != "apps/aq3x7kd2mwp-1" || sc.CompatTool != "proton-cachyos-slr" ||
+		sc.launchOptions() != "/usr/bin/vos ext launch --shortcut apps/aq3x7kd2mwp-1 %command%" {
+		t.Errorf("app shortcut %+v", sc)
+	}
+	if !d.names("apps") || !d.owners["apps"] || d.keeps("apps") {
+		t.Errorf("complete %q", d.Complete)
 	}
 }

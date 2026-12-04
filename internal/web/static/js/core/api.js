@@ -12,13 +12,14 @@ export const transport = T;
 export const session = { csrf: '', setupCode: '', me: null, page: '', booting: true, skew: 0 };
 
 export class ApiError extends Error {
-  constructor(status, message, { method = 'GET', path = '', retryAfter = 0 } = {}) {
+  constructor(status, message, { method = 'GET', path = '', retryAfter = 0, body = null } = {}) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.method = method;
     this.path = path;
     this.retryAfter = retryAfter;
+    this.body = body;
   }
 }
 
@@ -66,10 +67,13 @@ export const storedSetupCode = () => getString('session', CODE_KEY);
 
 // ---------- requests ----------
 
-async function send(method, path, body, passive) {
+async function send(method, path, body, passive, signal) {
   const headers = { Accept: 'application/json' };
-  const init = { method, headers, credentials: 'same-origin', cache: 'no-store' };
-  if (body !== undefined) {
+  const init = { method, headers, credentials: 'same-origin', cache: 'no-store', signal };
+  if (body instanceof Blob) {
+    headers['Content-Type'] = 'application/octet-stream';
+    init.body = body;
+  } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
@@ -81,14 +85,16 @@ async function send(method, path, body, passive) {
     const date = Date.parse(res.headers.get('Date') || '');
     if (Number.isFinite(date)) session.skew = date - Date.now();
     return res;
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) throw err;
     throw new ApiError(0, "Can't reach VaporOS.", { method, path });
   }
 }
 
 const shared = new Map(); // GET path → {at, promise}
 
-// api resolves to the decoded JSON ({text: true}: the text). share: reuse an
+// api resolves to the decoded JSON ({text: true}: the text); a Blob body is
+// sent as it is, and signal aborts it. share: reuse an
 // identical GET from the last 2 s. passive: X-VOS-Passive, a refresh nobody
 // asked for, which does not keep the box awake. quiet401: throw, no sign-in.
 export function api(method, path, body, opts = {}) {
@@ -103,8 +109,8 @@ export function api(method, path, body, opts = {}) {
   return call(method, path, body, opts);
 }
 
-async function call(method, path, body, { text = false, quiet401 = false, passive = false } = {}) {
-  let res = await send(method, path, body, passive);
+async function call(method, path, body, { text = false, quiet401 = false, passive = false, signal } = {}) {
+  let res = await send(method, path, body, passive, signal);
   if (res.status === 403 && method !== 'GET' && session.csrf) {
     // The token rotated (a sign-in in another tab): fetch it, try once more.
     const before = session.csrf;
@@ -113,7 +119,7 @@ async function call(method, path, body, { text = false, quiet401 = false, passiv
     } catch {
       /* keep the 403 */
     }
-    if (session.csrf && session.csrf !== before) res = await send(method, path, body, passive);
+    if (session.csrf && session.csrf !== before) res = await send(method, path, body, passive, signal);
   }
   if (res.status === 401 && !quiet401) {
     // While boot is still asking /auth/me, its one redirect wins (CRIT 36).
@@ -122,7 +128,8 @@ async function call(method, path, body, { text = false, quiet401 = false, passiv
   }
   if (!res.ok) {
     const retryAfter = Number(res.headers.get('Retry-After')) || 0;
-    throw new ApiError(res.status, await serverText(res), { method, path, retryAfter });
+    const j = await res.json().catch(() => null);
+    throw new ApiError(res.status, serverText(j), { method, path, retryAfter, body: j });
   }
   if (text) return res.text();
   if (!(res.headers.get('Content-Type') || '').includes('json')) return {};
@@ -133,15 +140,8 @@ async function call(method, path, body, { text = false, quiet401 = false, passiv
   }
 }
 
-async function serverText(res) {
-  try {
-    const j = await res.json();
-    if (j && typeof j.error === 'string') return j.error;
-  } catch {
-    /* not JSON */
-  }
-  return '';
-}
+// A refusal's code ({"reason":"busy"}) stands for its words in messages.js.
+const serverText = (j) => [j?.error, j?.reason, j?.code].find((t) => typeof t === 'string') || '';
 
 export async function refreshMe() {
   const me = await api('GET', '/auth/me', undefined, { quiet401: true });

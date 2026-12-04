@@ -1,0 +1,154 @@
+{
+  "description": "The Witcher 3's installer is half uploaded (choose its files again to go on), and Hollow Knight's zip unpacks.",
+  "patch": {
+    "apps": {
+      "apps": [
+        {
+          "id": "aq3x7kd2mwp",
+          "key": "aq3x7kd2mwp",
+          "name": "Heroes of Might and Magic 3",
+          "kind": "windows",
+          "source": "installer",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "state": "ready",
+          "phase": "play",
+          "error": "",
+          "files": [
+            {
+              "path": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe",
+              "size": 1546824,
+              "received": 1546824
+            },
+            {
+              "path": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740)-1.bin",
+              "size": 1021315072,
+              "received": 1021315072
+            }
+          ],
+          "bytes": 1022861896,
+          "received": 1022861896,
+          "installer": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe",
+          "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe",
+          "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
+          "args": [],
+          "candidates": [
+            {
+              "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe",
+              "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
+              "args": [],
+              "label": "Heroes of Might and Magic 3 Complete",
+              "from": "start-menu"
+            },
+            {
+              "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/HD_Launcher.exe",
+              "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete",
+              "args": [],
+              "label": "HoMM 3 HD Launcher",
+              "from": "desktop"
+            }
+          ],
+          "used": 2318000000,
+          "steam": {
+            "status": "added",
+            "gameid": "15272261147437301760"
+          },
+          "running": false,
+          "job": null
+        },
+        {
+          "id": "ac7ksy3wmzd",
+          "key": "ac7ksy3wmzd",
+          "name": "The Witcher 3: Wild Hunt",
+          "kind": "windows",
+          "source": "installer",
+          "disk": "/var/mnt/Games",
+          "drive": {
+            "label": "Games",
+            "connected": true
+          },
+          "state": "receiving",
+          "phase": "install",
+          "error": "",
+          "files": [
+            {
+              "path": "setup_the_witcher_3_wild_hunt_game_of_the_year_edition_4.04_(64bit)_(61262).exe",
+              "size": 1612880,
+              "received": 1612880
+            },
+            {
+              "path": "setup_the_witcher_3_wild_hunt_game_of_the_year_edition_4.04_(64bit)_(61262)-1.bin",
+              "size": 4293918720,
+              "received": 4293918720
+            },
+            {
+              "path": "setup_the_witcher_3_wild_hunt_game_of_the_year_edition_4.04_(64bit)_(61262)-2.bin",
+              "size": 4293918720,
+              "received": 1610612736
+            }
+          ],
+          "bytes": 8589450320,
+          "received": 5906144336,
+          "installer": "setup_the_witcher_3_wild_hunt_game_of_the_year_edition_4.04_(64bit)_(61262).exe",
+          "target": "",
+          "workdir": "",
+          "args": [],
+          "candidates": [],
+          "used": 0,
+          "steam": {
+            "status": "pending"
+          },
+          "running": false,
+          "job": null
+        },
+        {
+          "id": "ad2pe6ufjx4",
+          "key": "ad2pe6ufjx4",
+          "name": "Hollow Knight",
+          "kind": "windows",
+          "source": "zip",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "state": "unpacking",
+          "phase": "play",
+          "error": "",
+          "files": [
+            {
+              "path": "Hollow Knight.zip",
+              "size": 2856420112,
+              "received": 2856420112
+            }
+          ],
+          "bytes": 2856420112,
+          "received": 2856420112,
+          "installer": "",
+          "target": "",
+          "workdir": "",
+          "args": [],
+          "candidates": [],
+          "used": 0,
+          "steam": {
+            "status": "pending"
+          },
+          "running": false,
+          "job": {
+            "kind": "unpack",
+            "bytes": 2284000000,
+            "total": 5712840224
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "hero": "ready",
+    "restart": [],
+    "cards": []
+  }
+}

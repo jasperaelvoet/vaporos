@@ -61,3 +61,26 @@ test('unknown errors show the server text, capitalised', () => {
   assert.equal(messageFor(err(409, 'disk is busy'), { method: 'POST', path: '/install' }), 'Disk is busy');
   assert.equal(messageFor(err(500, ''), { path: '/x' }), 'VaporOS is busy or restarting. Try again in a moment.');
 });
+
+test('Apps: refusal codes and statuses', () => {
+  const rows = [
+    [409, 'too-many', 'POST', '/apps', 'Two apps are uploading already. Add this one once one of them is done.'],
+    [409, 'drive', 'POST', '/apps', "That drive can't take apps right now. Choose another one."],
+    [507, 'no-space', 'PUT', '/apps/aq3x7kd2mwp/files/0?offset=0', 'The drive is out of space. Free up space, then try again.'],
+    [409, 'not-streaming', 'POST', '/apps/aq3x7kd2mwp/start', 'Start a stream in Moonlight first, then press Start.'],
+    [409, 'busy', 'DELETE', '/apps/aq3x7kd2mwp', 'VaporOS is still working on this app. Try again in a moment.'],
+    [409, 'game-running', 'POST', '/apps/restart-steam', 'A game is running. Quit it first.'],
+    [410, '', 'PUT', '/apps/aq3x7kd2mwp/files/2', 'This app was removed.'],
+    [404, 'no such app', 'PUT', '/apps/aq3x7kd2mwp', "This app isn't in VaporOS any more."],
+    [403, 'apps are added only from the local network', 'POST', '/apps', 'Apps can only be added from your home network.'],
+    [403, 'apps are added only from the local network', 'PUT', '/apps/aq3x7kd2mwp/files/0?offset=0', 'Apps can only be added from your home network.'],
+    [403, 'missing or invalid CSRF token', 'DELETE', '/apps/aq3x7kd2mwp', 'Missing or invalid CSRF token'],
+    [400, 'target: "pfx/drive_c/windows/notepad.exe" is part of Wine', 'PUT', '/apps/aq3x7kd2mwp', "That's part of Wine, not the app. Choose the app's own .exe."],
+    [400, 'arguments: an argument must be 1 to 256 bytes', 'PUT', '/apps/aq3x7kd2mwp', "VaporOS can't pass these arguments. Use at most 16 words, without % or control characters."],
+    [400, 'target: pfx/drive_c/x.exe is no program it can start', 'PUT', '/apps/aq3x7kd2mwp', "VaporOS can't start that program. Use an .exe under pfx/drive_c/ or files/."],
+    [503, 'apps.json unreadable', 'GET', '/apps', "VaporOS can't read its list of apps right now. Try again in a moment."],
+    [400, 'name must be 1-60 characters', 'PUT', '/apps/aq3x7kd2mwp', 'Name must be 1-60 characters'],
+  ];
+  for (const [s, text, method, path, want] of rows) assert.equal(messageFor(err(s, text), { method, path }), want, `${method} ${path} ${s} ${text}`);
+  assert.equal(messageFor(err(409, 'busy'), { method: 'POST', path: '/extensions/x' }), 'Busy', 'only under /apps');
+});

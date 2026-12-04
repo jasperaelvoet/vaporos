@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/jasperaelvoet/vaporos/internal/config"
+	"github.com/jasperaelvoet/vaporos/internal/gamedrive"
 )
 
 // state is what Install did, in the extension's system data area (root's,
@@ -33,7 +34,7 @@ func readState(dataDir string) (state, bool) {
 	if err := config.ReadJSON(statePath(dataDir), &st); err != nil {
 		return state{}, false
 	}
-	if _, ok := placeOf(st.Prefix); !ok || !uuidRe.MatchString(st.UUID) {
+	if _, ok := placeOf(st.Prefix); !ok || !gamedrive.ValidUUID(st.UUID) {
 		return state{}, false
 	}
 	if st.Installer != "" && !installerRe.MatchString(st.Installer) {

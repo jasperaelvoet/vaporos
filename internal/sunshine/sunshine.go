@@ -115,6 +115,9 @@ type Service struct {
 	pkgVersion     string
 
 	watch planeWatch // Run's goroutine only
+	// planeQuietUntil: a planned Steam restart during a session (display's
+	// steam.restarting), until which plane errors are no frozen stream.
+	planeQuietUntil time.Time
 
 	// Seams for tests; the defaults drive the real system.
 	pollEvery     time.Duration
@@ -208,7 +211,10 @@ func (s *Service) Run(ctx context.Context) {
 			}
 			at, live := lineAt(line, followStart, s.now())
 			s.observeClients(line, at, live)
-			if live && s.watch.observe(line, s.now()) {
+			if s.now().Before(s.planeQuiet()) {
+				// A planned Steam restart: no picture until gamescope is back.
+				s.watch.reset()
+			} else if live && s.watch.observe(line, s.now()) {
 				stop()
 				s.recoverFrozenStream(ctx)
 			}
@@ -663,7 +669,30 @@ func (s *Service) onEvent(ev events.Event) {
 		s.mu.Lock()
 		s.session = nil
 		s.mu.Unlock()
+	case "steam.restarting":
+		var d struct {
+			Until time.Time `json:"until"`
+		}
+		if json.Unmarshal(ev.Data, &d) == nil {
+			// Never longer than a planned restart can take.
+			until := min(d.Until.UnixNano(), s.now().Add(maxPlaneQuiet).UnixNano())
+			s.mu.Lock()
+			s.planeQuietUntil = time.Unix(0, until)
+			s.mu.Unlock()
+		}
+	case "steam.restarted":
+		s.mu.Lock()
+		s.planeQuietUntil = time.Time{}
+		s.mu.Unlock()
 	}
+}
+
+// planeQuiet is when the plane-loss watchdog looks again after a planned
+// Steam restart (zero: it looks).
+func (s *Service) planeQuiet() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.planeQuietUntil
 }
 
 func (s *Service) cooldown() time.Time {

@@ -20,6 +20,7 @@ import (
 	"github.com/jasperaelvoet/vaporos/internal/config"
 	"github.com/jasperaelvoet/vaporos/internal/extensions"
 	"github.com/jasperaelvoet/vaporos/internal/extensions/descriptor"
+	"github.com/jasperaelvoet/vaporos/internal/gamedrive"
 )
 
 // UUIDs of the fake system's filesystems.
@@ -61,27 +62,27 @@ func newBoxNamed(t *testing.T, label string) *box {
 		asGamer                                  func(context.Context, string, ...string) (string, error)
 		free                                     func(string) (uint64, error)
 		root                                     bool
-	}{mountInfoPath, byUUIDDir, mntBase, config.GamerHome, config.StateDir, meminfoPath, vosBin, asGamer, freeBytes, runAsRootOK}
+	}{gamedrive.MountInfoPath, gamedrive.ByUUIDDir, gamedrive.MntBase, config.GamerHome, config.StateDir, meminfoPath, vosBin, asGamer, freeBytes, runAsRootOK}
 	t.Cleanup(func() {
-		mountInfoPath, byUUIDDir, mntBase, config.GamerHome, config.StateDir, meminfoPath, vosBin = save.mi, save.uuid, save.mnt, save.home, save.state, save.meminfo, save.vos
+		gamedrive.MountInfoPath, gamedrive.ByUUIDDir, gamedrive.MntBase, config.GamerHome, config.StateDir, meminfoPath, vosBin = save.mi, save.uuid, save.mnt, save.home, save.state, save.meminfo, save.vos
 		asGamer, freeBytes, runAsRootOK = save.asGamer, save.free, save.root
 	})
-	mntBase = filepath.Join(root, "var/mnt")
-	b.mnt = filepath.Join(mntBase, label)
+	gamedrive.MntBase = filepath.Join(root, "var/mnt")
+	b.mnt = filepath.Join(gamedrive.MntBase, label)
 	config.GamerHome = filepath.Join(root, "var/home/vapor")
 	config.StateDir = filepath.Join(root, "var/lib/vos")
-	mountInfoPath = filepath.Join(root, "mountinfo")
-	byUUIDDir = filepath.Join(root, "dev/disk/by-uuid")
+	gamedrive.MountInfoPath = filepath.Join(root, "mountinfo")
+	gamedrive.ByUUIDDir = filepath.Join(root, "dev/disk/by-uuid")
 	meminfoPath = filepath.Join(root, "meminfo")
 	vosBin = "/usr/bin/vos"
 	runAsRootOK = true
-	for _, d := range []string{b.mnt, config.GamerHome, byUUIDDir} {
+	for _, d := range []string{b.mnt, config.GamerHome, gamedrive.ByUUIDDir} {
 		mkdir(t, d)
 	}
 	writeFile(t, filepath.Join(root, "dev/nvme0n1p4"), "")
 	writeFile(t, filepath.Join(root, "dev/sdb1"), "")
-	must(t, os.Symlink("../../nvme0n1p4", filepath.Join(byUUIDDir, sysUUID)))
-	must(t, os.Symlink("../../sdb1", filepath.Join(byUUIDDir, gameUUID)))
+	must(t, os.Symlink("../../nvme0n1p4", filepath.Join(gamedrive.ByUUIDDir, sysUUID)))
+	must(t, os.Symlink("../../sdb1", filepath.Join(gamedrive.ByUUIDDir, gameUUID)))
 	b.memory(32, 32)
 	b.free[root] = 400e9
 	b.free[b.mnt] = 900e9
@@ -106,7 +107,7 @@ func (b *box) writeMounts() {
 	if b.mounted {
 		lines = append(lines, fmt.Sprintf("40 23 8:17 / %s rw,nosuid,nodev,noatime shared:20 - %s %s/dev/%s rw", b.mnt, b.gameFS, b.root, b.gameDev))
 	}
-	writeFile(b.t, mountInfoPath, strings.Join(lines, "\n")+"\n")
+	writeFile(b.t, gamedrive.MountInfoPath, strings.Join(lines, "\n")+"\n")
 }
 
 // swapDrive mounts another drive where the game drive was: the same name,
@@ -114,8 +115,8 @@ func (b *box) writeMounts() {
 // (the box keeps one folder for both).
 func (b *box) swapDrive() {
 	writeFile(b.t, filepath.Join(b.root, "dev/sdc1"), "")
-	if _, err := os.Lstat(filepath.Join(byUUIDDir, otherUUID)); err != nil {
-		must(b.t, os.Symlink("../../sdc1", filepath.Join(byUUIDDir, otherUUID)))
+	if _, err := os.Lstat(filepath.Join(gamedrive.ByUUIDDir, otherUUID)); err != nil {
+		must(b.t, os.Symlink("../../sdc1", filepath.Join(gamedrive.ByUUIDDir, otherUUID)))
 	}
 	b.gameDev = "sdc1"
 	b.writeMounts()

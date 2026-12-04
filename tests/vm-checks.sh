@@ -12,6 +12,7 @@
 #   web                                          the control center's pages only
 #   extensions [--mode M] [--mounted ID]...      the extension store and merge
 #   coolercontrol [--password P]                 CoolerControl, added and booted
+#   apps --password P                            an app added, uploaded, set up and removed
 #
 # Every check prints one line, "VOS-CHECK <ok|warn|FAIL> <name> <detail>", and
 # the run ends with "VOS-CHECKS-DONE pass=N warn=N fail=N". dev.sh reads those
@@ -30,7 +31,7 @@ ESP=${VOS_ESP:-/efi}
 # tells which one a build serves from the markup of GET /.
 WEB_CSP="default-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
 WEB_PAGES_LEGACY="/ /pair /streaming /display /storage /updates /power /advanced /login /setup"
-WEB_PAGES_NEXT="/ /devices /screen /system /system/updates /system/power /system/storage /system/extensions /system/settings /system/logs /system/about /login /setup"
+WEB_PAGES_NEXT="/ /devices /screen /system /system/updates /system/power /system/storage /system/extensions /system/apps /system/settings /system/logs /system/about /login /setup"
 # The legacy URLs the next UI still answers, as FROM=TO: 303 to TO, with the
 # query kept (before TO's #fragment).
 WEB_OLD_URLS="/pair=/devices#pair /streaming=/screen#stream /display=/screen /storage=/system/storage /updates=/system/updates /power=/system/power /advanced=/system/settings"
@@ -797,6 +798,94 @@ check_coolercontrol() {
 
 # ------------------------------------------------------------------ main ----
 
+# A zip of one entry, Game.exe ("MZ" and 62 zero bytes), stored: the
+# image has no zip tool.
+APP_ZIP=UEsDBBQAAAAAAAAAIVgtntVyQAAAAEAAAAAIAAAAR2FtZS5leGVNWgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUEsBAhQDFAAAAAAAAAAhWC2e1XJAAAAAQAAAAAgAAAAAAAAAAAAAAKSBAAAAAEdhbWUuZXhlUEsFBgAAAAABAAEANgAAAGYAAAAAAA==
+
+# Apps (docs/CONTRACTS.md "Apps"), end to end through the API: a zip app is
+# added, uploaded in one chunk, unpacked and scanned as vapor, listed in
+# steam.json with Apps complete, then removed with its folder. Needs
+# CachyOS Proton (the core extensions) mounted.
+check_apps() {
+    local password=$1 code csrf id key state target i root jar=$tmp/apps-cookies zip=$tmp/vmcheck.zip
+    local steam=/var/lib/vos/ext/steam.json
+
+    code=$(http POST /auth/login -c "$jar" -H 'Content-Type: application/json' -d "{\"password\":$(json_quote "$password")}")
+    csrf=$(json_str csrf <"$tmp/body")
+    if [[ $code != 200 || -z $csrf ]]; then
+        bad apps-login "POST /auth/login -> $code $(<"$tmp/body")"
+        return
+    fi
+    base64 -d <<<"$APP_ZIP" >"$zip"
+
+    code=$(http POST /apps -b "$jar" -H "X-VOS-CSRF: $csrf" -H 'Content-Type: application/json' \
+        -d "{\"name\":\"VM check\",\"source\":\"zip\",\"disk\":\"/var\",\"files\":[{\"path\":\"vmcheck.zip\",\"size\":$(stat -c %s "$zip")}]}")
+    id=$(json_str id <"$tmp/body")
+    key=$(json_str key <"$tmp/body")
+    if [[ $code == 201 && -n $id && $key == "$id" ]]; then
+        ok apps-add "POST /apps -> 201, app $id"
+    else
+        bad apps-add "POST /apps -> $code $(<"$tmp/body")"
+        return
+    fi
+    root=/var/home/vapor/.local/share/vaporos/apps/$id
+    if [[ $(stat -c '%U %a' "$root" 2>/dev/null) == "vapor 700" && -f $root/.vaporos/start ]]; then
+        ok apps-root "$root is vapor's, 0700, with .vaporos/start"
+    else
+        bad apps-root "$root: '$(stat -c '%U %a' "$root" 2>&1)'"
+    fi
+
+    code=$(http PUT "/apps/$id/files/0?offset=0" -b "$jar" -H "X-VOS-CSRF: $csrf" \
+        -H 'Content-Type: application/octet-stream' --data-binary "@$zip")
+    if [[ $code == 200 && $(json_lit received <"$tmp/body") == "$(stat -c %s "$zip")" ]]; then
+        ok apps-upload "PUT /apps/$id/files/0 -> all $(stat -c %s "$zip") bytes"
+    else
+        bad apps-upload "PUT /apps/$id/files/0 -> $code $(<"$tmp/body")"
+    fi
+    code=$(http POST "/apps/$id/finish" -b "$jar" -H "X-VOS-CSRF: $csrf")
+    [[ $code == 200 ]] || bad apps-finish "POST /apps/$id/finish -> $code $(<"$tmp/body")"
+
+    # The unpack and the scan run as vapor; the document is all this one app.
+    for i in $(seq 60); do
+        http GET /apps -b "$jar" >/dev/null
+        state=$(json_str state <"$tmp/body")
+        target=$(json_str target <"$tmp/body")
+        [[ $state == failed || $state == ready && -n $target ]] && break
+        sleep 1
+    done
+    if [[ $state == ready && $target == files/vmcheck/Game.exe ]]; then
+        ok apps-setup "unpacked and scanned: it starts $target"
+    else
+        bad apps-setup "state '$state', target '$target': $(head -c 600 "$tmp/body")"
+    fi
+    if [[ -f $root/files/vmcheck/Game.exe && ! -e $root/files/vmcheck.zip ]]; then
+        ok apps-unpack "files/vmcheck/Game.exe is there and the zip is gone"
+    else
+        bad apps-unpack "$(ls -la "$root/files" 2>&1 | tr '\n' ' ')"
+    fi
+
+    if tr -d ' \t\r\n' <"$steam" 2>/dev/null | grep -q "\"owner\":\"apps\",\"key\":\"$key\"" &&
+        tr -d ' \t\r\n' <"$steam" | grep -q '"complete":\["apps"\]'; then
+        ok apps-steam "$steam lists apps/$key, and Apps is complete"
+    else
+        bad apps-steam "$steam: $(head -c 800 "$steam" 2>&1)"
+    fi
+
+    code=$(http DELETE "/apps/$id" -b "$jar" -H "X-VOS-CSRF: $csrf")
+    if [[ $code == 200 ]]; then ok apps-remove "DELETE /apps/$id -> 200"; else bad apps-remove "DELETE /apps/$id -> $code $(<"$tmp/body")"; fi
+    for i in $(seq 30); do
+        [[ -e $root ]] || compgen -G "$root/../.trash-$id-*" >/dev/null || break
+        sleep 1
+    done
+    if [[ -e $root ]] || compgen -G "$root/../.trash-$id-*" >/dev/null; then
+        bad apps-purge "$root or its trash is still there"
+    elif tr -d ' \t\r\n' <"$steam" 2>/dev/null | grep -q "\"key\":\"$key\""; then
+        bad apps-purge "$steam still lists apps/$key"
+    else
+        ok apps-purge "its folder is gone and steam.json no longer lists it"
+    fi
+}
+
 # Sourced rather than run: define the checks and stop here.
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 
@@ -808,6 +897,7 @@ usage: vm-checks.sh system   --slot S --version V --password P
        vm-checks.sh web
        vm-checks.sh extensions [--mode M] [--mounted ID]...
        vm-checks.sh coolercontrol [--password P]
+       vm-checks.sh apps --password P
 USAGE
     exit 2
 }
@@ -827,7 +917,7 @@ while (($#)); do
         *) usage ;;
     esac
 done
-[[ $group == web || $group == extensions || $group == coolercontrol || -n $slot && -n $version ]] || usage
+[[ $group == web || $group == extensions || $group == coolercontrol || $group == apps || -n $slot && -n $version ]] || usage
 
 case $group in
     system)
@@ -867,6 +957,10 @@ case $group in
         ;;
     coolercontrol)
         check_coolercontrol "$password"
+        ;;
+    apps)
+        [[ -n $password ]] || usage
+        check_apps "$password"
         ;;
     *) usage ;;
 esac

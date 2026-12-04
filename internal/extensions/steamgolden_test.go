@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -13,8 +14,9 @@ import (
 var goldenSteamJSON = filepath.Join("..", "steamprep", "testdata", "steam.json")
 
 // goldenSteamDesired has one of each kind of entry: a branch request, an
-// app without one, a shortcut with art and one with arguments, a release,
-// and an owner that lists nothing this boot.
+// app without one, a shortcut with art and one with arguments, two apps'
+// shortcuts, a release, an owner that lists nothing this boot, and apps
+// complete.
 func goldenSteamDesired() SteamDesired {
 	return SteamDesired{
 		Set: "3", Dispatcher: true, DefaultCompatTool: "proton-cachyos-slr",
@@ -31,9 +33,16 @@ func goldenSteamDesired() SteamDesired {
 				Art: "/usr/lib/vos/ext/star-citizen/art"},
 			{Owner: "truckersmp", Key: "ets2", Name: "TruckersMP (ETS2)", Exe: "/usr/bin/vos",
 				StartDir: "/var/home/vapor/.local/share/vaporos/ext/truckersmp", Args: []string{"ext", "truckersmp", "mp", "ets2"}},
+			{Owner: "apps", Key: "aq3x7kd2mwp-1", Name: "Heroes of Might and Magic 3",
+				Exe:      "/var/mnt/games/VaporOS/apps/aq3x7kd2mwp/.vaporos/start",
+				StartDir: "/var/mnt/games/VaporOS/apps/aq3x7kd2mwp", CompatTool: "proton-cachyos-slr"},
+			{Owner: "apps", Key: "bz7tq2rkxva", Name: "Tiny Game (portable)",
+				Exe:      "/var/home/vapor/.local/share/vaporos/apps/bz7tq2rkxva/.vaporos/start",
+				StartDir: "/var/home/vapor/.local/share/vaporos/apps/bz7tq2rkxva", CompatTool: "proton-cachyos-slr"},
 		},
-		Release: []SteamRelease{{App: 292030}},
-		Owners:  []string{"coolercontrol", "proton", "star-citizen", "truckersmp"},
+		Release:  []SteamRelease{{App: 292030}},
+		Owners:   []string{"apps", "coolercontrol", "proton", "star-citizen", "truckersmp"},
+		Complete: []string{"apps"},
 	}
 }
 
@@ -46,10 +55,17 @@ func TestGoldenSteamJSON(t *testing.T) {
 			t.Errorf("app %d: vosd leaves out %+v", a.App, *a.Beta)
 		}
 	}
+	var apps []SteamShortcut
 	for _, s := range d.Shortcuts {
 		if !validPath(s.Exe) || !validPath(s.StartDir) || !validArgs(s.Args) {
 			t.Errorf("%s/%s: vosd leaves it out", s.Owner, s.Key)
 		}
+		if s.Owner == BuiltinAppsOwner {
+			apps = append(apps, s)
+		}
+	}
+	if got := appShortcuts(apps, d.DefaultCompatTool); !reflect.DeepEqual(got, apps) {
+		t.Errorf("vosd lists the apps as %+v", got)
 	}
 	b, err := marshalSteamDesired(d)
 	must(t, err)

@@ -74,11 +74,15 @@ type Service struct {
 	// steamRestart (under mu) asks for a Steam restart; publish sends
 	// events; missingAccounts is the last set of accounts prepare lacked
 	// (WatchSteam's goroutine only).
-	steamMu         sync.Mutex
-	slots           slotCheck
-	steamRestart    func(reason string)
-	publish         func(topic string, data any)
-	missingAccounts string
+	steamMu      sync.Mutex
+	slots        slotCheck
+	steamRestart func(reason string, user bool)
+	steamPromote func() // under mu: marks a pending restart as a person's
+	// steamUserPending (under steamMu): a person's change whose sync
+	// failed; the next sync carries their flag.
+	steamUserPending bool
+	publish          func(topic string, data any)
+	missingAccounts  string
 	// holdDisplay (under mu) keeps the display policy from starting or
 	// stopping units while GoingDown takes Steam down.
 	holdDisplay func(ctx context.Context) (release func(), err error)

@@ -288,7 +288,7 @@ export default [
         await press(page, '#upd-back');
         await page.locator('#confirm[open]').waitFor();
         assert.equal(await text(page, '#confirm-title'), 'Go back to version 20260927.190000?');
-        assert.equal(await text(page, '#confirm-body'), 'VaporOS starts version 20260927.190000 from the next restart on. Your games and settings stay.');
+        assert.equal(await text(page, '#confirm-body'), 'VaporOS starts version 20260927.190000 from the next restart on. Your games and settings stay. If that version came before Apps, the apps you added leave Steam until you update again; their files stay.');
         const sent = write(page, 'POST', '/update/rollback');
         await page.click('#confirm-ok');
         await sent;

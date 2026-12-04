@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jasperaelvoet/vaporos/internal/extensions"
+	"github.com/jasperaelvoet/vaporos/internal/gamedrive"
 )
 
 // Why the helper refuses: the codes of its extensions.Refusal errors. The
@@ -13,13 +14,13 @@ import (
 // of a refused launch. The sentences name no drive, so a code means the
 // same wherever it comes from; the card's status names the drive.
 const (
-	codeNotConnected     = "drive-not-connected" // a game drive not mounted at its folder, or holding another filesystem
-	codeFilesMissing     = "files-missing"       // the drive is there and the files aren't
-	codeFilesElsewhere   = "files-elsewhere"     // no prefix recorded, or one in no place VaporOS uses (fetch-installer: not the recorded one)
-	codeSettingUp        = "setting-up"          // a start before Install recorded an installer
+	codeNotConnected     = gamedrive.CodeNotConnected // a game drive not mounted at its folder, or holding another filesystem
+	codeFilesMissing     = gamedrive.CodeFilesMissing // the drive is there and the files aren't
+	codeFilesElsewhere   = "files-elsewhere"          // no prefix recorded, or one in no place VaporOS uses (fetch-installer: not the recorded one)
+	codeSettingUp        = "setting-up"               // a start before Install recorded an installer
 	codeInstallerMissing = "installer-missing"
-	codeNoDrive          = "no-drive"
-	codeUnknownDrive     = "unknown-drive"
+	codeNoDrive          = gamedrive.CodeNoDrive
+	codeUnknownDrive     = gamedrive.CodeUnknownDrive
 	codeWrongFS          = "wrong-filesystem"
 	codeNoSpace          = "no-space"
 	codeCantWrite        = "cant-write"

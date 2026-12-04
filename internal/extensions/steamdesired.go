@@ -37,10 +37,15 @@ type SteamDesired struct {
 	Apps              []SteamApp      `json:"apps"`
 	Shortcuts         []SteamShortcut `json:"shortcuts"`
 	Release           []SteamRelease  `json:"release"`
-	// Owners are the extensions whose Steam entries stay even while this
-	// boot does not list them (wanted ∪ core ∪ mounted), sorted; nil
-	// when wanted cannot be read, and then prepare removes none.
+	// Owners are the shortcut owners whose Steam entries stay even while
+	// this boot does not list them (wanted ∪ core ∪ mounted, and apps),
+	// sorted; nil when wanted cannot be read, and then prepare removes
+	// none of an owner Complete lacks.
 	Owners []string `json:"owners"`
+	// Complete are the shortcut owners whose shortcuts are all listed, so
+	// prepare removes any other of theirs whatever Owners says: apps,
+	// when apps.json was read and the default tool is installed.
+	Complete []string `json:"complete"`
 }
 
 // SteamApp is what extensions set for one Steam app.
@@ -101,6 +106,9 @@ type steamEntries struct {
 	// says the file lacks some of them.
 	owned        map[string]bool
 	ownedChanged bool
+	// userList and userComplete are the apps' shortcuts (UserShortcuts).
+	userList     []SteamShortcut
+	userComplete bool
 }
 
 // steamOwned is /var/lib/vos/ext/steam-owned.json: every extension that
@@ -138,6 +146,7 @@ func loadSteamEntries() (*steamEntries, error) {
 	}
 	e := &steamEntries{report: rep, catalog: cat, descs: map[string]*descriptor.Descriptor{}, parts: map[string]SteamParts{},
 		owned: loadSteamOwned()}
+	e.userList, e.userComplete = loadUserShortcuts()
 	own := func(id string) {
 		if !e.owned[id] && manifest.ValidExtensionID(id) && len(e.owned) < maxSteamOwned {
 			e.owned[id], e.ownedChanged = true, true
@@ -212,7 +221,7 @@ func toolInstalled(tool string) bool {
 // desired builds steam.json's content; dispatcher is dispatcherReady's.
 func (e *steamEntries) desiredSteam(dispatcher bool) SteamDesired {
 	d := SteamDesired{Set: e.report.Set, Dispatcher: dispatcher,
-		Apps: []SteamApp{}, Shortcuts: []SteamShortcut{}, Release: []SteamRelease{}}
+		Apps: []SteamApp{}, Shortcuts: []SteamShortcut{}, Release: []SteamRelease{}, Complete: []string{}}
 	apps := map[uint32]*SteamApp{}
 	app := func(id uint32) *SteamApp {
 		if apps[id] == nil {
@@ -280,6 +289,12 @@ func (e *steamEntries) desiredSteam(dispatcher bool) SteamDesired {
 	for _, x := range apps {
 		d.Apps = append(d.Apps, *x)
 	}
+	if d.DefaultCompatTool != "" {
+		d.Shortcuts = append(d.Shortcuts, appShortcuts(e.userList, d.DefaultCompatTool)...)
+		if e.userComplete {
+			d.Complete = append(d.Complete, BuiltinAppsOwner)
+		}
+	}
 	slices.SortFunc(d.Apps, func(a, b SteamApp) int { return cmp.Compare(a.App, b.App) })
 
 	if e.desired != nil {
@@ -302,13 +317,14 @@ func (e *steamEntries) desiredSteam(dispatcher bool) SteamDesired {
 	return d
 }
 
-// owners are the extensions whose shortcuts prepare keeps though this
-// boot does not list them: a boot without extensions, a trial that fell
-// back, an image whose catalog lacks one or an install with no target
-// yet must not take the user's shortcut (with its art and collections)
-// away. wanted as it is, so an extension the booted catalog lacks counts.
+// owners are the shortcut owners whose shortcuts prepare keeps though
+// this boot does not list them: a boot without extensions, a trial that
+// fell back, an image whose catalog lacks one or an install with no
+// target yet must not take the user's shortcut (with its art and
+// collections) away. wanted as it is, so an extension the booted catalog
+// lacks counts. apps always: its tiles go only while it is complete.
 func (e *steamEntries) owners() []string {
-	ids := []string{} // [] says none; null would say unknown
+	ids := []string{BuiltinAppsOwner}
 	ids = append(ids, e.wanted...)
 	for id := range e.desired {
 		ids = append(ids, id)
@@ -437,19 +453,37 @@ func statKey(path string) string {
 
 // SetSteamRestarter sets what asks for a Steam restart when steam.json or
 // the accounts prepare has seen change under a running Steam
-// (display.Manager.RestartSteam).
-func (s *Service) SetSteamRestarter(f func(reason string)) {
+// (display.Manager.RestartSteam); user says a person's change asks for it.
+func (s *Service) SetSteamRestarter(f func(reason string, user bool)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.steamRestart = f
 }
 
-func (s *Service) restartSteam(reason string) {
+// SetSteamPromoter sets what marks a pending Steam restart as a person's
+// (display.Manager.PromoteSteam), for a person's change another sync
+// already wrote.
+func (s *Service) SetSteamPromoter(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.steamPromote = f
+}
+
+func (s *Service) promoteSteam() {
+	s.mu.Lock()
+	f := s.steamPromote
+	s.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+func (s *Service) restartSteam(reason string, user bool) {
 	s.mu.Lock()
 	f := s.steamRestart
 	s.mu.Unlock()
 	if f != nil {
-		f(reason)
+		f(reason, user)
 	}
 }
 
@@ -460,11 +494,26 @@ func (s *Service) restartSteam(reason string) {
 // extension is added or removed or its settings change. It reports
 // whether it wrote the file.
 func (s *Service) SyncSteam() (bool, error) {
+	return s.SyncSteamFor("what the extensions set in Steam changed", false)
+}
+
+// SyncSteamFor is SyncSteam with the restart's reason, and user true when
+// a person's change in Apps caused it, so the restart comes at the next
+// quiet moment rather than at most once every 10 minutes. The person's
+// flag reaches whichever write carries their change: a sync that fails
+// leaves it for the next one, and one that finds the change already
+// written (another sync ran first) marks that sync's pending restart as a
+// person's.
+func (s *Service) SyncSteamFor(reason string, user bool) (wrote bool, err error) {
 	if config.IsLive() {
 		return false, nil
 	}
 	s.steamMu.Lock()
 	defer s.steamMu.Unlock()
+	user = user || s.steamUserPending
+	defer func() {
+		s.steamUserPending = user && err != nil
+	}()
 	e, err := loadSteamEntries()
 	if err != nil {
 		return false, err
@@ -490,6 +539,9 @@ func (s *Service) SyncSteam() (bool, error) {
 		return false, err
 	}
 	if oldErr == nil && bytes.Equal(old, b) {
+		if user {
+			s.promoteSteam()
+		}
 		return false, nil
 	}
 	if err := config.WriteFileAtomic(config.ExtSteamPath(), b, 0o644); err != nil {
@@ -497,7 +549,7 @@ func (s *Service) SyncSteam() (bool, error) {
 	}
 	log.Printf("extensions: wrote %s", config.ExtSteamPath())
 	if was == nil || !sameButOwners(*was, d) {
-		s.restartSteam("what the extensions set in Steam changed")
+		s.restartSteam(reason, user)
 	}
 	if was != nil && was.Dispatcher && !d.Dispatcher {
 		u := unwrap{gamescopeState, prepareAsGamer, settleEvery, settleFor}
@@ -510,9 +562,14 @@ func (s *Service) SyncSteam() (bool, error) {
 // only decide which shortcuts prepare takes away, which the next Steam
 // start does anyway, so adding an extension that sets nothing in Steam
 // (CoolerControl) does not restart it. One removed with shortcuts also
-// drops its entries, which still does.
+// drops its entries, which still does. A steam.json from before
+// `complete` existed (a's nil Complete: vosd always writes a list) agrees
+// with b's: its prepare had no apps' tiles for complete to govern.
 func sameButOwners(a, b SteamDesired) bool {
 	a.Owners, b.Owners = nil, nil
+	if a.Complete == nil {
+		a.Complete = b.Complete
+	}
 	x, errA := marshalSteamDesired(a)
 	y, errB := marshalSteamDesired(b)
 	return errA == nil && errB == nil && bytes.Equal(x, y)

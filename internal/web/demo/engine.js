@@ -582,7 +582,23 @@ export function normalizeKeys(input) {
 
 // ---------- request bodies (api.ReadJSON) ----------
 
-const GO_TYPES = { string: 'string', bool: 'bool', int: 'int', float: 'float64', strings: '[]string', object: 'map[string]interface {}' };
+const GO_TYPES = { string: 'string', bool: 'bool', int: 'int', float: 'float64', strings: '[]string', object: 'map[string]interface {}', files: '[]userapps.File' };
+
+// fileOf is one element of a 'files' field (userapps.File), or null when
+// a value has the wrong type; keys match case-insensitively.
+function fileOf(f) {
+  if (f === null) return { path: '', size: 0 };
+  if (!isObj(f)) return null;
+  const out = { path: '', size: 0 };
+  for (const [k, v] of Object.entries(f)) {
+    const key = k.toLowerCase();
+    if (v === null || (key !== 'path' && key !== 'size')) continue;
+    if (key === 'path' && typeof v !== 'string') return null;
+    if (key === 'size' && !(Number.isInteger(v) && Math.abs(v) < 2 ** 63)) return null;
+    out[key] = v;
+  }
+  return out;
+}
 
 function jsonKind(v) {
   if (Array.isArray(v)) return 'array';
@@ -591,11 +607,11 @@ function jsonKind(v) {
 }
 
 // readJSON decodes body into the fields of spec ({name: 'string' | 'bool' |
-// 'int' | 'float' | 'strings' | 'object'}) the way encoding/json fills a struct: names match
+// 'int' | 'float' | 'strings' | 'object' | 'files'}) the way encoding/json fills a struct: names match
 // case-insensitively, null leaves a field alone, and a value of the wrong
 // type fails. Absent fields are undefined. {v} or {error, eof}.
 function readJSON(body, spec) {
-  const text = body == null ? '' : String(body);
+  const text = body == null ? '' : body instanceof Uint8Array ? new TextDecoder().decode(body) : String(body);
   if (!goTrim(text)) return { error: 'bad request body: EOF', eof: true };
   let data;
   try {
@@ -618,12 +634,13 @@ function readJSON(body, spec) {
       (t === 'int' && Number.isInteger(val)) ||
       (t === 'float' && typeof val === 'number' && Number.isFinite(val)) ||
       (t === 'strings' && Array.isArray(val) && val.every((x) => x === null || typeof x === 'string')) ||
-      (t === 'object' && isObj(val));
+      (t === 'object' && isObj(val)) ||
+      (t === 'files' && Array.isArray(val) && val.every((f) => fileOf(f) !== null));
     if (!ok) {
       bad ||= `bad request body: json: cannot unmarshal ${jsonKind(val)} into Go struct field .${key} of type ${GO_TYPES[t]}`;
       continue;
     }
-    v[field] = t === 'strings' ? val.map((x) => x ?? '') : val;
+    v[field] = t === 'strings' ? val.map((x) => x ?? '') : t === 'files' ? val.map(fileOf) : val;
   }
   return bad ? { error: bad } : { v };
 }
@@ -910,6 +927,7 @@ export class Engine {
       stage: null,
       installing: false,
       installed: null,
+      appsGone: {}, // apps removed this boot: their chunks answer 410
       last: {}, // the hub's last event of each state topic: topic → JSON
       limits: { login: {}, setup: {} },
     };
@@ -918,6 +936,7 @@ export class Engine {
       this.schedule('first-pairing', 1000);
       this.schedule('power-tick', POWER_INTERVAL);
       resumeExtInstalls(this);
+      resumeApps(this);
       const st = asObj(p.sim).stage;
       if (st) this.startStage('', st);
     }
@@ -1000,6 +1019,7 @@ export class Engine {
     if (!w.installer) {
       bootNext(docs);
       bootExtensions(docs);
+      bootApps(docs);
     }
     if (change) change(docs);
     return { docs, errs: clone(w.errs), installer: w.installer, preset: '', password: '' };
@@ -1128,6 +1148,7 @@ export class Engine {
         if (asStr(m.mode)) disp.current = m.mode;
         this.rememberDevice(asStr(m.client), asStr(m.mode), m.hdr === true);
         this.screenBegin(stream);
+        appsSteamStarted(this); // the session starts Steam, and prepare adds the pending tiles
         this.powerCheck(this.now(), false);
         break;
       }
@@ -1929,6 +1950,7 @@ const TASKS = {
   wake: (e) => e.wake(),
   'install-step': (e, d) => e.installStep(d),
   'ext-tick': (e, d) => extTick(e, d.id),
+  'app-step': (e, d) => appStep(e, d.kind, d.id),
   script: (e, d) => {
     const s = e.fx.scripts[d.name];
     const st = s.steps[d.i];
@@ -2975,6 +2997,552 @@ const EXTENSIONS = [
   }],
 ];
 
+// ---------- Apps (devserver_apps_test.go) ----------
+
+// A finished zip unpacks in APP_UNPACK_STEPS steps of APP_TICK, then is
+// scanned; a tile started in the stream runs for APP_INSTALL_RUN (an
+// installer, then the scan of what it installed) or APP_PLAY_RUN; Restart
+// Steam adds the pending tiles after APP_RESTART.
+const APP_TICK = 400;
+const APP_INSTALL_RUN = 2000;
+const APP_PLAY_RUN = 4000;
+const APP_RESTART = 1200;
+const APP_UNPACK_STEPS = 5;
+const APP_MAX_CHUNK = 16 << 20;
+const APP_TOTAL = 2 ** 40; // userapps.MaxTotalBytes
+const APP_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
+
+const appList = (doc) => asList(asObj(doc).apps).map(asObj);
+const findApp = (e, id) => appList(e.doc('apps')).find((x) => asStr(x.id) === id) || null;
+const findPlace = (e, disk) => asList(e.doc('apps').places).map(asObj).find((p) => asStr(p.disk) === disk) || null;
+const appRefuse = (status, reason) => jsonAnswer(status, { reason });
+const appMissing = () => fail(404, 'no such app');
+const appBusy = (x) => x.job !== null && x.job !== undefined;
+const appGameRunning = (e) => appList(e.doc('apps')).some((x) => x.running === true);
+const isCc = (s) => /\p{Cc}/u.test(s);
+const suffixFold = (s, suf) => s.toLowerCase().endsWith(suf);
+const isExe = (p) => suffixFold(p, '.exe');
+const isZip = (p) => suffixFold(p, '.zip');
+const isInstaller = (p) => isExe(p) || suffixFold(p, '.msi');
+const pathDir = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '.');
+const pathBase = (p) => p.slice(p.lastIndexOf('/') + 1);
+const pathExt = (p) => {
+  const b = pathBase(p);
+  const i = b.lastIndexOf('.');
+  return i < 0 ? '' : b.slice(i);
+};
+
+// appFakeID is the n-th id the fake gives: "anew" and n in base32.
+export function appFakeID(n) {
+  const b = Array(7).fill('a');
+  for (let i = 6; i >= 0 && n > 0; i--) {
+    b[i] = APP_ID_ALPHABET[n % 32];
+    n = Math.floor(n / 32);
+  }
+  return 'anew' + b.join('');
+}
+
+let CRC_TABLE = null;
+function crc32(s) {
+  if (!CRC_TABLE) {
+    CRC_TABLE = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      CRC_TABLE[i] = c >>> 0;
+    }
+  }
+  let c = 0xffffffff;
+  for (const b of new TextEncoder().encode(s)) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+// appGameID is the game id prepare records for apps/<key>.
+export function appGameID(key) {
+  const appid = BigInt((crc32('apps/' + key) | 0x80000000) >>> 0);
+  return ((appid << 32n) | 0x02000000n).toString();
+}
+
+// ---- userapps' rules (validate.go), in its words
+
+function appCheckName(s) {
+  if (s === '') return 'the name is empty';
+  if (runeLen(s) > 60) return 'the name is longer than 60 characters';
+  if (utf8Len(s) > 128) return 'the name is longer than 128 bytes';
+  if (isCc(s)) return 'the name holds a control character';
+  if (goTrim(s) !== s) return 'the name starts or ends with a space';
+  return '';
+}
+
+function validComponent(c) {
+  if (c === '' || utf8Len(c) > 255) return false;
+  if (c[0] === '.' || c.endsWith(' ') || c.endsWith('.')) return false;
+  return !Array.from(c).some((ch) => isCc(ch) || '\\/:*?"<>|'.includes(ch));
+}
+
+function appCheckRel(p, depth) {
+  if (p === '') return 'empty path';
+  if (utf8Len(p) > 4096) return 'path longer than 4096 bytes';
+  const parts = p.split('/');
+  if (parts.length > depth) return `${goQuote(p)} is more than ${depth} folders deep`;
+  for (const c of parts) if (!validComponent(c)) return `${goQuote(p)}: the name ${goQuote(c)} is not allowed`;
+  return '';
+}
+
+function appCheckUpload(p) {
+  const err = appCheckRel(p, 16);
+  if (err) return err;
+  return suffixFold(p, '.vos-part') ? `${goQuote(p)} ends in .vos-part` : '';
+}
+
+function appCheckInstaller(p) {
+  const err = appCheckUpload(p);
+  if (err) return err;
+  if (!p.split('/').every((c) => /^[A-Za-z0-9 ._()+[\]~'-]{1,128}$/.test(c))) return `the installer's path ${goQuote(p)} holds a character cmd would misread`;
+  return isInstaller(p) ? '' : `${goQuote(p)} is not an .exe or .msi`;
+}
+
+function appCheckTarget(p) {
+  const err = appCheckRel(p, 40);
+  if (err) return err;
+  if (!isExe(p)) return `${goQuote(p)} is not an .exe`;
+  if (p.toLowerCase().startsWith('pfx/drive_c/windows/')) return `${goQuote(p)} is part of Wine`;
+  if (!p.startsWith('pfx/drive_c/') && !p.startsWith('files/')) return `${goQuote(p)} is not under pfx/drive_c/ or files/`;
+  return '';
+}
+
+function appCheckArgs(args) {
+  if (args.length > 16) return 'more than 16 arguments';
+  for (const a of args) {
+    if (a === '' || utf8Len(a) > 256) return 'an argument must be 1 to 256 bytes';
+    if (/["%]/.test(a) || isCc(a)) return `the argument ${goQuote(a)} holds ", % or a control character`;
+  }
+  return '';
+}
+
+function appCheckFiles(source, files, installer) {
+  if (files.length === 0 || files.length > 4096) return '1 to 4096 files';
+  let total = 0;
+  let exes = 0;
+  const seen = new Set();
+  const dirs = new Set();
+  for (const f of files) {
+    const err = appCheckUpload(f.path);
+    if (err) return err;
+    if (f.size < 0 || f.size > APP_TOTAL) return `${goQuote(f.path)}: bad size ${f.size}`;
+    if ((total += f.size) > APP_TOTAL) return 'the files are larger than 1 TiB in all';
+    const k = f.path.toLowerCase();
+    if (seen.has(k) || dirs.has(k)) return `${goQuote(f.path)} is there twice, or is a folder too`;
+    seen.add(k);
+    for (let d = pathDir(k); d !== '.'; d = pathDir(d)) {
+      if (seen.has(d)) return `${goQuote(f.path)} is in a folder that is also a file`;
+      dirs.add(d);
+    }
+    if (isExe(f.path)) exes++;
+  }
+  switch (source) {
+    case 'installer':
+      if (!seen.has(installer.toLowerCase()) || !files.some((f) => f.path === installer)) return `the installer ${goQuote(installer)} is none of the files`;
+      return appCheckInstaller(installer);
+    case 'exe':
+      if (files.length !== 1 || exes !== 1) return 'an .exe source is one .exe';
+      break;
+    case 'zip':
+      if (files.length !== 1 || !isZip(files[0].path)) return 'a zip source is one .zip';
+      break;
+    case 'folder':
+      if (exes === 0) return 'the folder holds no .exe';
+      break;
+    default:
+      return `unknown source ${goQuote(source)}`;
+  }
+  return installer !== '' ? 'only an installer source names an installer' : '';
+}
+
+function appDefaultInstaller(files) {
+  const top = files.filter((f) => !f.path.includes('/') && isInstaller(f.path));
+  return top.length === 1 ? top[0].path : '';
+}
+
+// normalizeDisk is gamedrive.Normalize.
+function normalizeDisk(d) {
+  if (d === '/state') return '/var';
+  if (d.startsWith('/mnt/')) return '/var/mnt' + d.slice('/mnt'.length);
+  return d;
+}
+
+// ---- the fake
+
+function appsAnswer(e) {
+  return { ...e.doc('apps'), streaming: e.doc('sunshine').streaming === true };
+}
+
+function appsChanged(e) {
+  e.emit('apps.state', appsAnswer(e));
+}
+
+function appLater(e, kind, id, ms) {
+  e.schedule('app-step', ms, { kind, id });
+}
+
+function appRun(e, x) {
+  x.running = true;
+  appLater(e, 'run-end', asStr(x.id), x.phase === 'install' ? APP_INSTALL_RUN : APP_PLAY_RUN);
+}
+
+// appsSteamStarted is Steam's start: prepare adds the pending tiles.
+function appsSteamStarted(e) {
+  let added = false;
+  for (const x of appList(e.doc('apps'))) {
+    if (asObj(x.steam).status === 'pending') {
+      x.steam = { status: 'added', gameid: appGameID(asStr(x.key)) };
+      added = true;
+    }
+  }
+  return added;
+}
+
+function appStep(e, kind, id) {
+  if (kind === 'restart') {
+    if (appsSteamStarted(e)) appsChanged(e);
+    return;
+  }
+  const x = findApp(e, id);
+  if (!x) return;
+  const job = asObj(x.job);
+  switch (kind) {
+    case 'unpack': {
+      if (job.kind !== 'unpack') return;
+      const total = Math.max(asNum(job.total), 2 * asNum(x.bytes));
+      const done = Math.min(total, asNum(job.bytes) + Math.ceil(total / APP_UNPACK_STEPS));
+      x.job = { kind: 'unpack', bytes: done, total };
+      if (done >= total) {
+        x.state = 'ready';
+        x.job = { kind: 'scan' };
+        appLater(e, 'scan', id, APP_TICK);
+      } else {
+        appLater(e, 'unpack', id, APP_TICK);
+      }
+      break;
+    }
+    case 'scan': {
+      if (job.kind !== 'scan') return;
+      x.job = null;
+      if (x.source === 'installer') {
+        const cands = appInstalledCandidates(x);
+        x.candidates = cands;
+        x.used = 3 * asNum(x.bytes);
+        if (!cands.length) {
+          x.error = 'nothing-found';
+          break;
+        }
+        x.phase = 'play';
+        x.error = '';
+        if (x.target === '') appAutoPick(x, cands, true);
+        break;
+      }
+      const cands = appPortableCandidates(x);
+      x.candidates = cands;
+      x.used = (x.source === 'zip' ? 2 : 1) * asNum(x.bytes);
+      x.error = '';
+      if (!cands.length) x.error = 'nothing-found';
+      else if (x.target === '') appAutoPick(x, cands, false);
+      break;
+    }
+    case 'run-end':
+      if (x.running !== true) return;
+      x.running = false;
+      if (x.phase === 'install') {
+        x.job = { kind: 'scan' };
+        appLater(e, 'scan', id, APP_TICK);
+      }
+      break;
+    default:
+      return;
+  }
+  appsChanged(e);
+}
+
+function resumeApps(e) {
+  for (const x of appList(e.doc('apps'))) {
+    const kind = asObj(x.job).kind;
+    if (kind === 'unpack') appLater(e, 'unpack', asStr(x.id), APP_TICK);
+    else if (kind === 'scan') appLater(e, 'scan', asStr(x.id), APP_TICK);
+    else if (x.running === true) appRun(e, x);
+  }
+}
+
+// bootApps is Apps after a restart: no tile runs any more.
+function bootApps(docs) {
+  for (const x of appList(docs.apps)) x.running = false;
+}
+
+function appAutoPick(x, cands, installed) {
+  let pick = null;
+  if (installed) {
+    for (const c of cands.map(asObj)) {
+      if (c.from !== 'start-menu') continue;
+      if (pick) return;
+      pick = c;
+    }
+  } else if (cands.length === 1) {
+    pick = asObj(cands[0]);
+  }
+  if (pick) {
+    x.target = pick.target;
+    x.workdir = pick.workdir;
+    x.args = clone(pick.args);
+  }
+}
+
+const APP_EXCLUDED = ['unins', 'uninstall', 'vcredist', 'vc_redist', 'dxsetup', 'dotnet', 'ue4prereqsetup'];
+const appExcluded = (p) => {
+  const b = pathBase(p).toLowerCase();
+  return APP_EXCLUDED.some((pre) => b.startsWith(pre)) || b.includes('crashhandler');
+};
+const appCandidate = (target, label, from) => ({ target, workdir: pathDir(target), args: [], label, from });
+
+function appPortableCandidates(x) {
+  const files = asList(x.files).map(asObj);
+  if (x.source === 'zip' && files.length === 1) {
+    const p = asStr(files[0].path);
+    const dir = p.slice(0, p.length - pathExt(p).length);
+    return [appCandidate(`files/${dir}/${dir}.exe`, dir, 'files')];
+  }
+  const paths = files.map((f) => asStr(f.path)).filter((p) => isExe(p) && !appExcluded(p)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return paths.slice(0, 50).map((p) => appCandidate('files/' + p, pathBase(p).slice(0, pathBase(p).length - pathExt(p).length), 'files'));
+}
+
+function appInstalledCandidates(x) {
+  let dir = Array.from(asStr(x.name)).filter((ch) => ch >= ' ' && !'\\/:*?"<>|'.includes(ch)).join('').replace(/^[ .]+|[ .]+$/g, '');
+  if (!dir) dir = 'App';
+  return [appCandidate(`pfx/drive_c/Program Files (x86)/${dir}/${dir}.exe`, asStr(x.name), 'start-menu')];
+}
+
+const bodyLen = (b) => (b == null ? 0 : typeof b === 'string' ? utf8Len(b) : b.byteLength ?? b.length ?? 0);
+const goInt = (s) => (s !== null && /^[+-]?\d{1,18}$/.test(s) ? Number(s) : NaN);
+
+const APPS = [
+  ['GET', '/apps', AUTHED, function () {
+    return { ...appsAnswer(this), local: true };
+  }],
+  ['POST', '/apps', AUTHED, function (r) {
+    const b = readJSON(r.body, { name: 'string', source: 'string', disk: 'string', files: 'files', installer: 'string' });
+    if (b.error) return fail(400, b.error);
+    const v = b.v;
+    const name = goTrim(asStr(v.name));
+    const bad = appCheckName(name);
+    if (bad) return fail(400, bad);
+    const source = asStr(v.source);
+    const files = (v.files || []).map((f) => ({ path: f.path, size: f.size }));
+    let inst = asStr(v.installer);
+    if (source === 'installer' && inst === '') {
+      inst = appDefaultInstaller(files);
+      if (!inst) return fail(400, 'say which file is the installer');
+    }
+    const err = appCheckFiles(source, files, inst);
+    if (err) return fail(400, err);
+    const disk = normalizeDisk(asStr(v.disk));
+    const place = disk ? findPlace(this, disk) : null;
+    if (!place) return fail(400, `${goQuote(asStr(v.disk))} is no drive apps can go on`);
+    const doc = this.doc('apps');
+    const total = files.reduce((n, f) => n + f.size, 0);
+    let receiving = 0;
+    let lack = 0;
+    for (const x of appList(doc)) {
+      if (x.state !== 'receiving') continue;
+      receiving++;
+      if (x.disk === disk) lack += Math.max(asNum(x.bytes) - asNum(x.received), 0);
+    }
+    if (receiving >= Math.max(asNum(asObj(doc.limits).receiving), 1)) return appRefuse(409, 'too-many');
+    if (doc.proton !== true) return appRefuse(409, 'no-proton');
+    if (place.ok !== true) return appRefuse(409, 'drive');
+    const need = total + lack;
+    if (need > asNum(place.free)) return jsonAnswer(507, { code: 'no-space', need, free: asNum(place.free) });
+    let id = '';
+    for (let n = 1; id === '' || findApp(this, id) || this.w.appsGone[id]; n++) id = appFakeID(n);
+    const x = {
+      id, key: id, name, kind: 'windows', source, disk, drive: { label: asStr(place.label), connected: true },
+      state: 'receiving', phase: source === 'installer' ? 'install' : 'play', error: '',
+      files: files.map((f) => ({ path: f.path, size: f.size, received: 0 })), bytes: total, received: 0,
+      installer: source === 'installer' ? inst : '', target: '', workdir: '', args: [], candidates: [], used: 0,
+      steam: { status: 'pending' }, running: false, job: null,
+    };
+    doc.apps = [...asList(doc.apps), x];
+    place.free = Math.max(asNum(place.free) - total, 0);
+    appsChanged(this);
+    return jsonAnswer(201, x);
+  }],
+  ['POST', '/apps/restart-steam', AUTHED, function () {
+    if (appGameRunning(this)) return appRefuse(409, 'game-running');
+    const st = asStr(this.doc('display').state);
+    const restarting = st === 'gaming' || st === 'streaming';
+    if (restarting) appLater(this, 'restart', '', APP_RESTART);
+    return { restarting };
+  }],
+  ['PUT', '/apps/{id}/files/{n}', AUTHED, function (r) {
+    const ct = asStr(r.headers['content-type']).split(';')[0].trim().toLowerCase();
+    if (ct !== 'application/octet-stream') return fail(415, 'send the bytes as application/octet-stream');
+    const len = bodyLen(r.body);
+    if (len > APP_MAX_CHUNK) return fail(413, 'a chunk is at most 16 MiB');
+    const n = goInt(r.params.n);
+    if (!(n >= 0)) return fail(404, 'no such file');
+    const offset = goInt(r.query.get('offset'));
+    if (!(offset >= 0)) return fail(400, 'offset must be the bytes already received');
+    const x = findApp(this, r.params.id);
+    if (!x) return this.w.appsGone[r.params.id] ? fail(410, 'this app was removed') : appMissing();
+    const files = asList(x.files);
+    if (n >= files.length) return fail(404, 'no such file');
+    const file = asObj(files[n]);
+    const size = asNum(file.size);
+    const got = asNum(file.received);
+    if (x.state !== 'receiving') return offset === size ? { received: size } : jsonAnswer(409, { received: size });
+    if (offset !== got) return jsonAnswer(409, { received: got });
+    if (offset + len > size) return fail(400, "these bytes go past the file's size");
+    if (len === 0) return { received: got };
+    if (asObj(x.drive).connected !== true) return appRefuse(409, 'drive-not-connected');
+    file.received = got + len;
+    x.received = asNum(x.received) + len;
+    appsChanged(this);
+    return { received: file.received };
+  }],
+  ['POST', '/apps/{id}/finish', AUTHED, function (r) {
+    const x = findApp(this, r.params.id);
+    if (!x) return appMissing();
+    if (x.state !== 'receiving') return x;
+    if (appBusy(x)) return appRefuse(409, 'busy');
+    if (asList(x.files).some((f) => asNum(asObj(f).received) < asNum(asObj(f).size))) return appRefuse(409, 'incomplete');
+    const id = asStr(x.id);
+    x.state = 'ready';
+    x.error = '';
+    if (asNum(x.used) === 0) x.used = x.bytes; // the uploads' bytes until a scan counts them all
+    if (x.source === 'zip') {
+      x.state = 'unpacking';
+      x.job = { kind: 'unpack' };
+      appLater(this, 'unpack', id, APP_TICK);
+    } else if (x.source === 'exe' || x.source === 'folder') {
+      x.job = { kind: 'scan' };
+      appLater(this, 'scan', id, APP_TICK);
+    }
+    appsChanged(this);
+    return x;
+  }],
+  ['PUT', '/apps/{id}', AUTHED, function (r) {
+    const b = readJSON(r.body, { name: 'string', target: 'string', workdir: 'string', args: 'strings', phase: 'string' });
+    if (b.error) return fail(400, b.error);
+    const v = b.v;
+    const x = findApp(this, r.params.id);
+    if (!x) return appMissing();
+    if (appBusy(x)) return appRefuse(409, 'busy');
+    const y = { ...x };
+    if (v.name !== undefined) {
+      const name = goTrim(v.name);
+      const bad = appCheckName(name);
+      if (bad) return fail(400, 'name: ' + bad);
+      y.name = name;
+    }
+    if ((v.target !== undefined || v.workdir !== undefined || v.args !== undefined) && x.state !== 'ready') return appRefuse(409, 'not-ready');
+    if (v.target !== undefined) {
+      const t = v.target;
+      const cand = asList(x.candidates).map(asObj).find((c) => asStr(c.target) === t);
+      if (t === '') {
+        y.target = '';
+        y.workdir = '';
+      } else if (cand) {
+        y.target = t;
+        y.workdir = cand.workdir;
+        y.error = '';
+        if (v.args === undefined) y.args = clone(cand.args);
+      } else {
+        const err = appCheckTarget(t);
+        if (err) return fail(400, 'target: ' + err);
+        y.target = t;
+        y.workdir = pathDir(t);
+        y.error = '';
+        if (v.args === undefined) y.args = [];
+      }
+    }
+    if (v.workdir !== undefined) {
+      const err = v.workdir === '' ? '' : appCheckRel(v.workdir, 40);
+      if (err) return fail(400, 'workdir: ' + err);
+      y.workdir = v.workdir;
+    }
+    if (v.args !== undefined) {
+      const err = appCheckArgs(v.args);
+      if (err) return fail(400, 'arguments: ' + err);
+      y.args = clone(v.args);
+    }
+    if (v.phase !== undefined) {
+      if (v.phase === 'install') {
+        if (x.source !== 'installer') return fail(400, 'phase: only an installer runs again');
+        y.phase = 'install';
+        y.error = '';
+      } else if (v.phase === 'play') {
+        y.phase = 'play';
+      } else {
+        return fail(400, `phase: ${goQuote(v.phase)} is none`);
+      }
+    }
+    Object.assign(x, y);
+    appsChanged(this);
+    return x;
+  }],
+  ['POST', '/apps/{id}/scan', AUTHED, function (r) {
+    const x = findApp(this, r.params.id);
+    if (!x) return appMissing();
+    if (x.state !== 'ready') return appRefuse(409, 'not-ready');
+    if (x.running === true) return appRefuse(409, 'running');
+    if (appBusy(x)) return appRefuse(409, 'busy');
+    let cands = asList(x.candidates);
+    if (!cands.length) {
+      if (x.source !== 'installer') cands = appPortableCandidates(x);
+      else if (x.phase === 'play') cands = appInstalledCandidates(x);
+    }
+    x.candidates = cands;
+    if (x.target === '' && x.phase === 'play') appAutoPick(x, cands, x.source === 'installer');
+    x.error = cands.length ? '' : 'nothing-found';
+    appsChanged(this);
+    return x;
+  }],
+  ['POST', '/apps/{id}/start', AUTHED, function (r) {
+    const x = findApp(this, r.params.id);
+    if (!x) return appMissing();
+    if (this.doc('sunshine').streaming !== true) return appRefuse(409, 'not-streaming');
+    if (asObj(x.steam).status !== 'added') return appRefuse(409, 'not-in-steam-yet');
+    if (appGameRunning(this)) return appRefuse(409, 'game-running');
+    appRun(this, x);
+    appsChanged(this);
+    return { started: true };
+  }],
+  ['POST', '/apps/{id}/readd', AUTHED, function (r) {
+    const x = findApp(this, r.params.id);
+    if (!x) return appMissing();
+    if (asObj(x.steam).status !== 'deleted') return appRefuse(409, 'not-deleted');
+    if (appBusy(x)) return appRefuse(409, 'busy');
+    const key = asStr(x.key);
+    const i = key.indexOf('-');
+    const n = i < 0 ? 0 : Number(key.slice(i + 1)) || 0;
+    x.key = `${asStr(x.id)}-${n + 1}`;
+    x.steam = { status: 'pending' };
+    appsChanged(this);
+    return x;
+  }],
+  ['DELETE', '/apps/{id}', AUTHED, function (r) {
+    const id = r.params.id;
+    const x = findApp(this, id);
+    if (!x) return appMissing();
+    if (x.running === true) return appRefuse(409, 'running');
+    if (appBusy(x)) return appRefuse(409, 'busy');
+    const doc = this.doc('apps');
+    doc.apps = asList(doc.apps).filter((y) => asStr(asObj(y).id) !== id);
+    const p = findPlace(this, asStr(x.disk));
+    if (p) p.free = asNum(p.free) + Math.max(asNum(x.used), asNum(x.received));
+    this.w.appsGone[id] = true;
+    appsChanged(this);
+    return {};
+  }],
+];
+
 const route = (fake) => ([method, path, access, h]) => ({ method, path, access, h, fake });
 
 // The routes vosd serves, in the order it registers them: the core, then
@@ -2982,7 +3550,7 @@ const route = (fake) => ([method, path, access, h]) => ({ method, path, access, 
 // rest installed (internal/daemon/daemon.go).
 const ROUTES_OS = [
   ...CORE.map(route(false)),
-  ...[...SYSTEM, ...DISPLAY, ...UPDATE, ...SUNSHINE, ...STORAGE, ...POWER, ...STATUS, ...EXTENSIONS].map(route(true)),
+  ...[...SYSTEM, ...DISPLAY, ...UPDATE, ...SUNSHINE, ...STORAGE, ...POWER, ...STATUS, ...EXTENSIONS, ...APPS].map(route(true)),
 ];
 const ROUTES_INSTALLER = [...CORE.map(route(false)), ...[...SYSTEM, ...DISPLAY, ...INSTALL].map(route(true))];
 
@@ -3040,6 +3608,16 @@ Engine.prototype.uuid = function () {
 
 // ---------- the transport (globalThis.vosTransport) ----------
 
+// bodyOf is a fetch body as the engine takes it: text, or the bytes of a
+// Blob or buffer (an upload's chunk).
+async function bodyOf(b) {
+  if (typeof b === 'string') return b;
+  if (typeof Blob !== 'undefined' && b instanceof Blob) return new Uint8Array(await b.arrayBuffer());
+  if (b instanceof ArrayBuffer) return new Uint8Array(b);
+  if (ArrayBuffer.isView(b)) return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+  return String(b);
+}
+
 // transport is {fetch, EventSource} over an engine, for core/api.js and
 // core/live.js: /api/v1 goes to the engine, anything else to the real
 // fetch. Cookies live in the engine's client jar (the demo's one browser).
@@ -3069,7 +3647,7 @@ export function transport(engine, { base = 'http://vapor.local/' } = {}) {
     const headers = {};
     new Headers(init.headers || (req && req.headers) || {}).forEach((v, k) => (headers[k] = v));
     headers.cookie = cookieHeader();
-    const body = init.body !== undefined && init.body !== null ? String(init.body) : req ? await req.text() : undefined;
+    const body = init.body !== undefined && init.body !== null ? await bodyOf(init.body) : req ? await req.text() : undefined;
     await later(engine.latency(method, url.pathname));
     const res = engine.handle({ method, path: url.pathname + url.search, headers, body });
     if (!res) throw new TypeError('Failed to fetch');

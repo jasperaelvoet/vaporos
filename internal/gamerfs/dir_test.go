@@ -161,3 +161,24 @@ func TestOpenOrCreate(t *testing.T) {
 		t.Fatalf("missing directory: %v", err)
 	}
 }
+
+func TestStatDir(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "a/b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a/f"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("b", filepath.Join(root, "a/link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := StatDir(root, "a/b"); err != nil {
+		t.Fatalf("a folder: %v", err)
+	}
+	for _, rel := range []string{"a/f", "a/link", "a/none"} {
+		if err := StatDir(root, rel); err == nil {
+			t.Errorf("%s passed", rel)
+		}
+	}
+}

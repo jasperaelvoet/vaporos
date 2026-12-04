@@ -151,13 +151,15 @@ func dispatch(ctx context.Context, l launch, env []string, stderr io.Writer) int
 	rep, repErr := store.LoadBootReport()
 	var hooks []string
 	switch {
+	case id.owner != "" && builtinOwner(id.owner):
+		hooks = []string{id.owner}
 	case id.owner != "":
 		if repErr != nil || !rep.IsMounted(id.owner) {
 			detail := "this boot did not mount it"
 			if repErr != nil {
 				detail = repErr.Error()
 			}
-			return refuseLaunch(stderr, launchRecord{Code: codeNotMounted, ID: id.owner,
+			return refuseLaunch(stderr, launchRecord{Code: codeNotMounted, ID: id.owner, Key: id.key,
 				Detail: fmt.Sprintf("shortcut %s/%s: %s", id.owner, id.key, detail)})
 		}
 		hooks = []string{id.owner}
@@ -180,6 +182,9 @@ func dispatch(ctx context.Context, l launch, env []string, stderr io.Writer) int
 		if err == nil && len(run.Argv) == 0 {
 			err = errors.New("its hook left nothing to run")
 		}
+		if err == nil && run.Dir != "" && (!filepath.IsAbs(run.Dir) || filepath.Clean(run.Dir) != run.Dir) {
+			err = fmt.Errorf("its hook named the folder %q, which is not an absolute, clean path", run.Dir)
+		}
 		if err == nil {
 			continue
 		}
@@ -187,7 +192,7 @@ func dispatch(ctx context.Context, l launch, env []string, stderr io.Writer) int
 		if code == "" {
 			code = codeHookFailed
 		}
-		return refuseLaunch(stderr, launchRecord{Code: code, ID: h, Detail: err.Error()})
+		return refuseLaunch(stderr, launchRecord{Code: code, ID: h, Key: id.key, Detail: err.Error()})
 	}
 	if ctx.Err() != nil {
 		return stopped(stderr, "", nil)
@@ -220,8 +225,15 @@ func refuseLaunch(stderr io.Writer, r launchRecord) int {
 	return 1
 }
 
-// execLaunch replaces this process with the launch's command.
+// execLaunch replaces this process with the launch's command, in the
+// folder a hook named.
 func execLaunch(run *Launch, stderr io.Writer) int {
+	if run.Dir != "" {
+		if err := chdir(run.Dir); err != nil {
+			fmt.Fprintf(stderr, "vos ext launch: %v\n", err)
+			return 1
+		}
+	}
 	path := run.Argv[0]
 	if !filepath.IsAbs(path) {
 		var err error

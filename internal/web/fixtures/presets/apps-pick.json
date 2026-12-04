@@ -1,0 +1,205 @@
+{
+  "description": "Apps that need a choice: a program to pick, nothing found, a zip that can't be unpacked and a tile removed in Steam.",
+  "patch": {
+    "apps": {
+      "apps": [
+        {
+          "id": "ah7mxc2pzrf",
+          "key": "ah7mxc2pzrf",
+          "name": "Baldur's Gate II",
+          "kind": "windows",
+          "source": "installer",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "state": "ready",
+          "phase": "play",
+          "error": "",
+          "files": [
+            {
+              "path": "setup_baldurs_gate_2_enhanced_edition_2.6.6.0_(47236).exe",
+              "size": 3104512,
+              "received": 3104512
+            },
+            {
+              "path": "setup_baldurs_gate_2_enhanced_edition_2.6.6.0_(47236)-1.bin",
+              "size": 3120531456,
+              "received": 3120531456
+            }
+          ],
+          "bytes": 3123635968,
+          "received": 3123635968,
+          "installer": "setup_baldurs_gate_2_enhanced_edition_2.6.6.0_(47236).exe",
+          "target": "",
+          "workdir": "",
+          "args": [],
+          "candidates": [
+            {
+              "target": "pfx/drive_c/GOG Games/Baldur's Gate II Enhanced Edition/Baldur.exe",
+              "workdir": "pfx/drive_c/GOG Games/Baldur's Gate II Enhanced Edition",
+              "args": [],
+              "label": "Baldur's Gate II - Enhanced Edition",
+              "from": "start-menu"
+            },
+            {
+              "target": "pfx/drive_c/GOG Games/Baldur's Gate II Enhanced Edition/Lang/Setlang.exe",
+              "workdir": "pfx/drive_c/GOG Games/Baldur's Gate II Enhanced Edition/Lang",
+              "args": [
+                "--lang",
+                "en_US"
+              ],
+              "label": "Language settings",
+              "from": "start-menu"
+            },
+            {
+              "target": "pfx/drive_c/GOG Games/Baldur's Gate II Enhanced Edition/BGEE Launcher.exe",
+              "workdir": "pfx/drive_c/GOG Games/Baldur's Gate II Enhanced Edition",
+              "args": [],
+              "label": "Beamdog Launcher",
+              "from": "desktop"
+            }
+          ],
+          "used": 6820000000,
+          "steam": {
+            "status": "added",
+            "gameid": "12207540297973891072"
+          },
+          "running": false,
+          "job": null
+        },
+        {
+          "id": "aj2tbn6kwqd",
+          "key": "aj2tbn6kwqd",
+          "name": "Old Mod Tools",
+          "kind": "windows",
+          "source": "folder",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "state": "ready",
+          "phase": "play",
+          "error": "nothing-found",
+          "files": [
+            {
+              "path": "Tools/readme.txt",
+              "size": 4312,
+              "received": 4312
+            },
+            {
+              "path": "Tools/unins000.exe",
+              "size": 1288192,
+              "received": 1288192
+            },
+            {
+              "path": "Tools/data/mods.pak",
+              "size": 52428800,
+              "received": 52428800
+            }
+          ],
+          "bytes": 53721304,
+          "received": 53721304,
+          "installer": "",
+          "target": "",
+          "workdir": "",
+          "args": [],
+          "candidates": [],
+          "used": 53721304,
+          "steam": {
+            "status": "added",
+            "gameid": "14171805442899968000"
+          },
+          "running": false,
+          "job": null
+        },
+        {
+          "id": "ak5vfr3hmye",
+          "key": "ak5vfr3hmye",
+          "name": "Doom Mod Pack",
+          "kind": "windows",
+          "source": "zip",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "state": "failed",
+          "phase": "play",
+          "error": "bad-archive",
+          "files": [
+            {
+              "path": "doom-mods.zip",
+              "size": 731906048,
+              "received": 731906048
+            }
+          ],
+          "bytes": 731906048,
+          "received": 731906048,
+          "installer": "",
+          "target": "",
+          "workdir": "",
+          "args": [],
+          "candidates": [],
+          "used": 0,
+          "steam": {
+            "status": "added",
+            "gameid": "17963458307599368192"
+          },
+          "running": false,
+          "job": null
+        },
+        {
+          "id": "am4qcd7xnts",
+          "key": "am4qcd7xnts",
+          "name": "Portal Stories",
+          "kind": "windows",
+          "source": "exe",
+          "disk": "/var",
+          "drive": {
+            "label": "",
+            "connected": true
+          },
+          "state": "ready",
+          "phase": "play",
+          "error": "",
+          "files": [
+            {
+              "path": "PortalStories.exe",
+              "size": 48210944,
+              "received": 48210944
+            }
+          ],
+          "bytes": 48210944,
+          "received": 48210944,
+          "installer": "",
+          "target": "files/PortalStories.exe",
+          "workdir": "files",
+          "args": [],
+          "candidates": [
+            {
+              "target": "files/PortalStories.exe",
+              "workdir": "files",
+              "args": [],
+              "label": "PortalStories",
+              "from": "files"
+            }
+          ],
+          "used": 48210944,
+          "steam": {
+            "status": "deleted"
+          },
+          "running": false,
+          "job": null
+        }
+      ]
+    }
+  },
+  "expect": {
+    "hero": "ready",
+    "restart": [],
+    "cards": []
+  }
+}

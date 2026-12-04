@@ -50,11 +50,11 @@ export default [
         // "Updates, Up to date" (the comma is for screen readers only).
         const named = (name, summary) => page.getByRole('link', { name: new RegExp(`^${name}\\s*,\\s*${summary}$`) });
         assert.equal(await named('Updates', 'Up to date').getAttribute('href'), '/system/updates');
-        for (const [name, summary, href] of [['Settings', 'Name, password and remote access', '/system/settings'], ['Logs', 'Stream server log', '/system/logs'], ['About', 'Hardware and versions', '/system/about']]) {
+        for (const [name, summary, href] of [['Apps', '2 apps · 1 new tile waits for Steam', '/system/apps'], ['Settings', 'Name, password and remote access', '/system/settings'], ['Logs', 'Stream server log', '/system/logs'], ['About', 'Hardware and versions', '/system/about']]) {
           assert.equal(await named(name, summary).getAttribute('href'), href);
         }
         const nav = page.getByRole('navigation', { name: 'System pages' });
-        assert.equal(await nav.getByRole('link').count(), 7);
+        assert.equal(await nav.getByRole('link').count(), 8);
       });
       await step('a live download moves the Updates row without a request', async () => {
         await live(page);

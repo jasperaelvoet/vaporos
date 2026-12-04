@@ -1,0 +1,221 @@
+/* System › Apps in REDLINE. An app's name is set in the cut of how far it
+   is (width is temperature): condensed and cool while it uploads and sets
+   up, the warm cut once it plays, and a heat line along the card's top
+   edge then. Under the name, the steps it goes through, each lit in its
+   heat once done; the next one carries the white-hot edge. A fault gets
+   the fault's cold and hazard tape, as on Extensions, and its name the
+   warm cut, since a fault must be read first. The empty page is
+   the one loud thing: a big warm headline over a still heat bloom (a
+   gradient, nothing that moves). Classes start with apps-, so none can be
+   a Tailwind utility (TestNoUtilityCollisions). */
+@layer components {
+  .apps { display: grid; gap: 1.25rem; }
+
+  /* ------------------------------------------------- Add and Restart Steam */
+  .apps-tools { display: grid; gap: 0.75rem; }
+  .apps-tools[hidden] { display: none; }
+  .apps-tools-keys { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .apps-tools-keys .btn { flex: 1 1 10rem; }
+  .apps-steam[data-pending] { box-shadow: inset 0 0 0 1.5px var(--color-h7); }
+  .apps-steam-note, .apps-pending { margin: 0; font-size: var(--text-md); font-weight: 600; }
+  .apps-steam-note::before, .apps-pending::before {
+    content: ""; display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem;
+    border-radius: var(--radius-xs); background: var(--color-h7); translate: 0 -0.0625rem;
+  }
+  .apps-off { margin: 0; padding: 0.875rem 1rem; border-radius: var(--radius-2xl); background: var(--color-surface); box-shadow: inset 3px 0 0 var(--color-cold); }
+
+  /* -------------------------------------------------------------- cards */
+  .apps-list { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
+  .apps-list[hidden] { display: none; }
+  .apps-card {
+    position: relative; display: grid; align-content: start; gap: 0.75rem; min-width: 0; padding: 1.125rem 1rem 1rem;
+    border-radius: var(--radius-2xl); background: var(--color-surface); overflow: hidden;
+  }
+  .apps-card[aria-hidden="true"] { min-height: 12rem; }
+  .apps-card[aria-hidden="true"] .skel-short { width: 45%; height: 1.5rem; }
+  .apps-card[data-warm]::after {
+    content: ""; position: absolute; inset: 0 0 auto 0; height: 2px;
+    background: linear-gradient(90deg, var(--color-h4), var(--color-h6) 35%, var(--color-h8) 75%, var(--color-h9));
+  }
+  .apps-card[data-running]::after { height: 3px; }
+  .apps-card[data-state="fault"] { padding-left: 1.5rem; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-cold) 40%, var(--color-line)); }
+  .apps-card[data-state="fault"]::before {
+    content: ""; position: absolute; inset: 0 auto 0 0; width: 0.375rem;
+    background: repeating-linear-gradient(135deg, var(--color-cold) 0 0.375rem, var(--color-h0) 0.375rem 0.75rem);
+  }
+
+  .apps-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.75rem; }
+  .apps-name {
+    flex: 1 1 auto; min-width: 0; margin: 0; color: var(--color-ink-2);
+    font-family: var(--font-display); font-stretch: var(--cut-cold-w); font-weight: var(--cut-cold-g);
+    font-size: var(--text-xl); line-height: 1.05; letter-spacing: -0.005em; overflow-wrap: anywhere;
+  }
+  .apps-card[data-warm] .apps-name,
+  .apps-card[data-state="fault"] .apps-name { color: var(--color-ink); font-stretch: var(--cut-warm-w); font-weight: var(--cut-warm-g); letter-spacing: -0.012em; }
+  .apps-name:focus-visible { outline-offset: 2px; }
+  .apps-chip {
+    display: inline-flex; align-items: center; min-height: 1.625rem; margin: 0; padding: 0 0.5625rem; border-radius: var(--radius-sm);
+    background: var(--state); color: var(--state-ink); font-size: var(--text-xs); font-weight: 650; white-space: nowrap;
+  }
+  .apps-meta { margin: -0.375rem 0 0; color: var(--color-ink-2); font-size: var(--text-sm); }
+
+  /* the steps: lit in their heat once done, the hottest last */
+  .apps-rail { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+  .apps-step { --heat: var(--color-h4); display: grid; gap: 0.375rem; min-width: 0; color: var(--color-ink-3); font-size: var(--text-xs); font-weight: 600; overflow-wrap: anywhere; }
+  .apps-step:nth-last-child(1) { --heat: var(--color-h8); }
+  .apps-step:nth-last-child(2) { --heat: var(--color-h7); }
+  .apps-step:nth-last-child(3) { --heat: var(--color-h6); }
+  .apps-step:nth-last-child(4) { --heat: var(--color-h5); }
+  .apps-step-bar { height: 0.375rem; border-radius: 2px; background: var(--color-surface-2); transition: background-color var(--vos-dur-heat) var(--ease-out); }
+  .apps-step[data-step="done"] { color: var(--color-ink-2); }
+  .apps-step[data-step="done"] .apps-step-bar { background: var(--heat); }
+  .apps-step[data-step="current"] { color: var(--color-ink); }
+  .apps-step[data-step="current"] .apps-step-bar { box-shadow: inset 0 2px 0 var(--color-accent); }
+  .apps-card[data-state="fault"] .apps-step[data-step="current"] .apps-step-bar { box-shadow: inset 0 2px 0 var(--color-cold); }
+
+  .apps-progress { display: grid; gap: 0.375rem; }
+  .apps-progress[hidden] { display: none; }
+  .apps-bar-text { margin: 0; color: var(--color-ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+  .apps-line { margin: 0; }
+  .apps-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .apps-actions .btn { max-width: 100%; white-space: normal; text-align: left; }
+
+  /* ------------------------------------------------------------ details */
+  .apps-more { border-radius: var(--radius-lg); background: var(--color-surface-2); }
+  .apps-more-summary {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.75rem; padding: 0 0.875rem;
+    font-size: var(--text-md); font-weight: 600; list-style: none; cursor: pointer;
+  }
+  .apps-more-summary::-webkit-details-marker { display: none; }
+  .apps-more-summary::after {
+    content: ""; width: 0.4375rem; height: 0.4375rem; margin-right: 0.25rem; flex: none;
+    border: solid var(--color-ink-3); border-width: 0 1.5px 1.5px 0; rotate: 45deg; translate: 0 -0.125rem;
+    transition: rotate var(--vos-dur-fast) var(--ease-out);
+  }
+  .apps-more[open] > .apps-more-summary::after { rotate: 225deg; translate: 0 0.125rem; }
+  .apps-facts { display: grid; margin: 0; padding: 0 0.875rem; }
+  .apps-fact { display: flex; justify-content: space-between; gap: 1rem; padding: 0.5rem 0; border-top: 1px solid var(--color-line); font-size: var(--text-md); }
+  .apps-fact dt { flex: none; color: var(--color-ink-2); }
+  .apps-fact dd { min-width: 0; margin: 0; text-align: right; overflow-wrap: anywhere; }
+  .apps-fact dd.mono { font-size: var(--text-xs); line-height: 1.6; }
+  .apps-files { display: grid; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+  .apps-more .apps-files { padding: 0.5rem 0.875rem 0.875rem; border-top: 1px solid var(--color-line); }
+  .apps-file { display: flex; justify-content: space-between; gap: 0.75rem; font-size: var(--text-sm); }
+  .apps-file-path { min-width: 0; overflow-wrap: anywhere; }
+  .apps-file-size { flex: none; color: var(--color-ink-2); font-variant-numeric: tabular-nums; }
+  .apps-file-more { color: var(--color-ink-2); }
+
+  /* ------------------------------------------- empty: bring your own */
+  .apps-empty {
+    position: relative; display: grid; justify-items: start; gap: 1rem; padding: 1.75rem 1.25rem 1.5rem;
+    border-radius: var(--radius-3xl); background: var(--color-surface); overflow: hidden; isolation: isolate;
+  }
+  .apps-empty[hidden] { display: none; }
+  .apps-empty::before {
+    content: ""; position: absolute; z-index: -1; right: -9rem; bottom: -12rem; width: 26rem; aspect-ratio: 1; pointer-events: none;
+    background: radial-gradient(closest-side, color-mix(in oklab, var(--color-h6) 34%, transparent), color-mix(in oklab, var(--color-h3) 26%, transparent) 48%, transparent);
+  }
+  .apps-empty-title {
+    max-width: 8em; margin: 0; font-family: var(--font-display); font-stretch: var(--cut-warm-w); font-weight: var(--cut-warm-g);
+    font-size: clamp(2.375rem, 12vw, 3.75rem); line-height: 0.94; letter-spacing: -0.02em; text-wrap: balance;
+  }
+  .apps-empty-title:focus { outline: none; }
+  .apps-empty-text { max-width: 32em; margin: 0; color: var(--color-ink-2); }
+  .apps-kinds { display: grid; gap: 0.5rem; width: 100%; margin: 0; padding: 0; list-style: none; }
+  .apps-kind { display: grid; gap: 0.1875rem; padding: 0.75rem 0.875rem; border-radius: var(--radius-lg); background: color-mix(in oklab, var(--color-surface-2) 88%, transparent); }
+  .apps-kind-name { font-weight: 650; }
+  .apps-kind-text { color: var(--color-ink-2); font-size: var(--text-md); }
+
+  /* --------------------------------------------------------- the sheets */
+  .apps-choice { display: grid; gap: 0.5rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+  .apps-legend { padding: 0; margin-bottom: 0.4375rem; }
+  .apps-options { display: grid; border-radius: var(--radius-xl); background: var(--color-surface-2); overflow: hidden; }
+  .apps-option {
+    position: relative; display: flex; align-items: center; gap: 0.75rem; min-height: 3.5rem; padding: 0.625rem 0.875rem;
+    border-top: 1px solid var(--color-line); color: var(--color-ink-2); cursor: pointer;
+  }
+  .apps-option:first-child { border-top: 0; }
+  .apps-option::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 0.1875rem;
+    background: linear-gradient(to bottom, var(--color-h5), var(--color-h7), var(--color-h8));
+    scale: 1 0; transition: scale var(--vos-dur-heat) var(--ease-out);
+  }
+  .apps-option:has(.apps-radio:checked) { color: var(--color-ink); }
+  .apps-option:has(.apps-radio:checked)::before { scale: 1 1; }
+  /* The radio covers its row; the dot beside it is drawn. */
+  .apps-radio { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+  .apps-dot { display: grid; place-items: center; flex: none; width: 1.5rem; height: 1.5rem; border-radius: var(--radius-pill); box-shadow: inset 0 0 0 1.5px var(--color-ink-3); }
+  .apps-dot::before {
+    content: ""; width: 0.75rem; height: 0.75rem; border-radius: var(--radius-pill); background: var(--color-accent);
+    scale: 0; transition: scale var(--vos-dur-fast) var(--ease-out);
+  }
+  .apps-radio:checked + .apps-dot { box-shadow: inset 0 0 0 1.5px var(--color-accent); }
+  .apps-radio:checked + .apps-dot::before { scale: 1; }
+  .apps-radio:focus-visible + .apps-dot { outline: 2px solid var(--color-focus); outline-offset: 3px; }
+  .apps-option-text { display: grid; gap: 0.125rem; min-width: 0; }
+  .apps-option-name { font-weight: 600; }
+  .apps-option-sub { color: var(--color-ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .apps-option-sub .mono { font-size: var(--text-xs); }
+
+  /* the drop: it warms while files hover over it */
+  .apps-drop {
+    display: grid; justify-items: center; gap: 0.75rem; padding: 1.25rem 1rem; border-radius: var(--radius-xl); text-align: center;
+    background: var(--color-surface-2); box-shadow: inset 0 0 0 1.5px var(--color-line);
+    transition: background-color var(--vos-dur-heat) var(--ease-out), box-shadow var(--vos-dur-heat) var(--ease-out);
+  }
+  .apps-drop[data-over] { background: color-mix(in oklab, var(--color-h3) 32%, var(--color-surface-2)); box-shadow: inset 0 0 0 1.5px var(--color-h7); }
+  .apps-drop-title {
+    margin: 0; font-family: var(--font-display); font-stretch: var(--cut-warm-w); font-weight: var(--cut-warm-g);
+    font-size: var(--text-xl); line-height: 1.1;
+  }
+  .apps-drop-keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
+  .apps-drop-hint { max-width: 26em; }
+  .apps-picked { display: grid; gap: 0.5rem; padding: 0.75rem 0.875rem; border-radius: var(--radius-lg); background: var(--color-surface-2); }
+  .apps-picked[hidden] { display: none; }
+  .apps-picked-sum { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0; font-weight: 600; }
+  .apps-select { position: relative; }
+  .apps-select::after {
+    content: ""; position: absolute; right: 1rem; top: 50%; width: 0.4375rem; height: 0.4375rem; margin-top: -0.3125rem; pointer-events: none;
+    border: solid var(--color-ink-2); border-width: 0 1.5px 1.5px 0; rotate: 45deg;
+  }
+  .apps-rescan-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+
+  /* Phones and tablets have no files to drag. */
+  @media (pointer: coarse) {
+    .apps-drop-title { display: none; }
+  }
+
+  /* From the rail breakpoint: the keys beside the note, two columns of
+     cards, the empty page roomier with its two kinds side by side. */
+  @media (min-width: 64rem) {
+    .apps-tools { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+    .apps-tools-keys { grid-column: 2; }
+    .apps-tools-keys .btn { flex: none; }
+    .apps-list { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 1rem; }
+    .apps-card { padding: 1.25rem 1.25rem 1.125rem; }
+    .apps-card[data-state="fault"] { padding-left: 1.75rem; }
+    .apps-name { font-size: var(--text-2xl); }
+    .apps-empty { padding: 2.75rem 2.5rem 2.5rem; gap: 1.25rem; }
+    .apps-empty::before { right: -6rem; bottom: -14rem; width: 34rem; }
+    .apps-kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 46rem; }
+    .apps-drop { padding: 2rem 1.25rem; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .apps-step-bar, .apps-more-summary::after, .apps-option::before, .apps-dot::before, .apps-drop { transition: none; }
+  }
+
+  @media (forced-colors: active) {
+    .apps-card, .apps-more, .apps-empty, .apps-kind, .apps-drop, .apps-picked, .apps-off { border: 1px solid CanvasText; }
+    .apps-chip { border: 1px solid CanvasText; forced-color-adjust: none; background: Canvas; color: CanvasText; }
+    .apps-card[data-state="fault"]::before, .apps-card[data-warm]::after { forced-color-adjust: none; }
+    .apps-step-bar { border: 1px solid CanvasText; }
+    .apps-step[data-step="done"] .apps-step-bar { forced-color-adjust: none; background: CanvasText; }
+    .apps-step[data-step="current"] .apps-step-bar { forced-color-adjust: none; background: Highlight; }
+    .apps-steam-note::before, .apps-pending::before { forced-color-adjust: none; background: CanvasText; }
+    .apps-drop[data-over] { border-color: Highlight; }
+    .apps-dot { border: 1px solid CanvasText; }
+    .apps-radio:checked + .apps-dot::before { forced-color-adjust: none; background: Highlight; }
+    :is(.apps-actions, .apps-tools-keys, .apps-drop-keys, .apps-picked-sum, .apps-rescan-row, .apps-empty) .btn { border: 1px solid ButtonText; background: ButtonFace; color: ButtonText; }
+  }
+}

@@ -19,6 +19,8 @@ export const CONFIRMS = {
   'poweroff-nowol-stream': { title: 'Power off VaporOS?', body: 'The stream to <client> stops, and Wake-on-LAN is off, so only its power button starts it again.', confirm: 'Power off', tone: 'danger' },
   activate: { title: 'Restart to update?', body: "Streams in progress stop. If version <v> doesn't start, VaporOS goes back by itself.", confirm: 'Restart to update' },
   rollback: { title: 'Go back to version <v>?', body: 'VaporOS starts version <v> from the next restart on. Your games and settings stay.', confirm: 'Go back' },
+  // With apps added: an older version may have no Apps (CONTRACTS "Apps", Going back).
+  'rollback-apps': { title: 'Go back to version <v>?', body: 'VaporOS starts version <v> from the next restart on. Your games and settings stay. If that version came before Apps, the apps you added leave Steam until you update again; their files stay.', confirm: 'Go back' },
   'rollback-now': { title: 'Restart now?', body: 'Version <v> starts after a restart. Streams in progress stop.', confirm: 'Restart now', cancel: 'Later' },
   unpair: { title: 'Unpair <name>?', body: "It can't stream from this PC until you pair it again.", confirm: 'Unpair', tone: 'danger' },
   'stop-using': { title: 'Stop using <label>?', body: "VaporOS stops mounting it. The games stay on the drive, but Steam can't see them until you add it again.", confirm: 'Stop using', tone: 'danger' },
@@ -30,6 +32,8 @@ export const CONFIRMS = {
   rename: { title: 'Rename to <new>?', body: 'This page moves to http://<new>.local, where you sign in again. Home-screen shortcuts to the old name stop working.', confirm: 'Rename' },
   port: { title: 'Move the virtual screen to <port>?', body: 'It moves when VaporOS restarts. Plug the monitor into <old> only after that.', confirm: 'Move' },
   discard: { title: 'Discard changes?', body: "What you typed here isn't saved yet.", confirm: 'Discard', tone: 'danger' },
+  'app-remove': { title: 'Remove <name>?', body: 'Its folder on <drive> is deleted, saves included (<size>). Its tile leaves Steam once Steam restarts.', confirm: 'Remove', tone: 'danger' },
+  'restart-steam': { title: 'Restart Steam?', body: "Steam reloads and the picture goes dark for a moment, then new tiles show. Steam's power menu has Restart Steam too.", confirm: 'Restart Steam' },
 };
 
 // confirmCopy returns a confirm's words with vars filled in.

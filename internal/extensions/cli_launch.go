@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-
-	"github.com/jasperaelvoet/vaporos/internal/manifest"
 )
 
 const launchUsage = "usage: vos ext launch [--app N | --shortcut ID/KEY] [--] CMD [ARGS...]"
@@ -22,8 +20,12 @@ func init() {
 		func(args []string) int { return launchCmd(args, os.Stderr) })
 }
 
-// execve replaces this process with the command; a variable for tests.
-var execve = syscall.Exec
+// execve replaces this process with the command, and chdir enters
+// Launch.Dir first; variables for tests.
+var (
+	execve = syscall.Exec
+	chdir  = os.Chdir
+)
 
 // shortcutKeyRe is a descriptor's steam.shortcuts key.
 var shortcutKeyRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
@@ -31,7 +33,7 @@ var shortcutKeyRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 // launch is a parsed `vos ext launch`.
 type launch struct {
 	app      uint32 // Steam's app id, 0 when not given
-	shortcut string // the extension of --shortcut ID/KEY, "" when not given
+	shortcut string // the owner of --shortcut ID/KEY, "" when not given
 	key      string
 	argv     []string // CMD and ARGS, untouched
 }
@@ -72,7 +74,7 @@ func parseLaunch(args []string) (launch, error) {
 			continue
 		}
 		id, key, ok := strings.Cut(val, "/")
-		if !ok || !manifest.ValidExtensionID(id) || !shortcutKeyRe.MatchString(key) {
+		if !ok || !ValidShortcutOwner(id) || !shortcutKeyRe.MatchString(key) {
 			return l, fmt.Errorf("--shortcut %q is not ID/KEY", val)
 		}
 		l.shortcut, l.key = id, key

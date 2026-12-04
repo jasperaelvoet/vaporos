@@ -25,6 +25,7 @@ import (
 	"github.com/jasperaelvoet/vaporos/internal/sunshine"
 	"github.com/jasperaelvoet/vaporos/internal/system"
 	"github.com/jasperaelvoet/vaporos/internal/update"
+	"github.com/jasperaelvoet/vaporos/internal/userapps"
 	"github.com/jasperaelvoet/vaporos/internal/web"
 )
 
@@ -85,8 +86,17 @@ func Main(args []string) int {
 		ext := extensions.NewService(cfg)
 		// Steam restarts so `vos steam prepare` applies what changed under it,
 		// which includes whether the other slot can start games through
-		// `vos ext launch`.
-		ext.SetSteamRestarter(func(reason string) { disp.RestartSteam(reason, false) })
+		// `vos ext launch`; a person's change in Apps asks as theirs.
+		ext.SetSteamRestarter(disp.RestartSteam)
+		ext.SetSteamPromoter(disp.PromoteSteam)
+		// Apps' tiles are in steam.json from each app's record on; a
+		// person's change in Apps rewrites it, and Restart Steam acts at once.
+		apps := userapps.NewService(cfg)
+		ext.SetUserShortcuts(apps.SteamShortcuts)
+		apps.SetSteam(ext.SyncSteamFor, disp.RestartSteamNow, func() bool {
+			on, _ := disp.Streaming()
+			return on
+		})
 		// Interface scaling learns from Sunshine's side what only it sees:
 		// a resumed stream, and the device that pairs.
 		sun.SetScreens(disp)
@@ -103,7 +113,7 @@ func Main(args []string) int {
 		// A stream only counts while someone is at it: a client left
 		// connected to Steam's home screen must not keep the PC awake.
 		input := power.NewInputWatch()
-		pow := power.NewService(cfg, input.Attended(streaming), input.Attended(sun.Busy), up.Busy, ext.Busy)
+		pow := power.NewService(cfg, input.Attended(streaming), input.Attended(sun.Busy), up.Busy, ext.Busy, apps.Busy)
 		// Someone using the web UI keeps the machine from idling off.
 		srv.OnActivity(pow.Touch)
 		wireAutoRestart(ext, sys.Reboot, up.View, pow.OnTick)
@@ -114,7 +124,7 @@ func Main(args []string) int {
 		sys.SetGoingDown(ext.GoingDown)
 		up.SetGoingDown(ext.GoingDown)
 		pow.SetGoingDown(ext.GoingDown)
-		for _, r := range []interface{ Routes(*api.Server) }{up, sun, sto, pow, ext} {
+		for _, r := range []interface{ Routes(*api.Server) }{up, sun, sto, pow, ext, apps} {
 			r.Routes(srv)
 		}
 		srv.Handle("GET", "/status", api.Authed, statusSources{
@@ -127,6 +137,7 @@ func Main(args []string) int {
 			runner{"storage", sto.Run},
 			runner{"extensions", ext.Run},
 			runner{"extensions-steam", ext.WatchSteam},
+			runner{"apps", apps.Run},
 			runner{"power", pow.Run},
 			runner{"system", sys.Run})
 		// The session socket (vos session begin|end) is served by disp.Run.

@@ -18,7 +18,6 @@ import (
 
 	"github.com/jasperaelvoet/vaporos/internal/config"
 	"github.com/jasperaelvoet/vaporos/internal/gamerfs"
-	"github.com/jasperaelvoet/vaporos/internal/manifest"
 )
 
 // Messages from `vos ext launch`, and from a helper's own commands, to the
@@ -57,8 +56,11 @@ const (
 // launchRecord is one refusal: its code, the extension, and the detail
 // (an error's text) that only the journal gets.
 type launchRecord struct {
-	Code   string `json:"code"`
-	ID     string `json:"id"`
+	Code string `json:"code"`
+	ID   string `json:"id"`
+	// Key is the shortcut's key for a shortcut's launch: the built-in
+	// owner words its sentences by it.
+	Key    string `json:"key,omitempty"`
 	Detail string `json:"detail"`
 }
 
@@ -70,6 +72,16 @@ type MessageWords interface {
 	// MessageText is the sentence for code, false for a code it has none
 	// for.
 	MessageText(code string) (string, bool)
+}
+
+// KeyedMessageWords is MessageWords for an owner whose sentences name one
+// of its shortcuts (the built-in apps: "<name> is still uploading"). vosd
+// words a record that carries a key with MessageTextFor, for any code,
+// the dispatcher's included; MessageText still says which codes it has
+// words for.
+type KeyedMessageWords interface {
+	MessageWords
+	MessageTextFor(code, key string) (string, bool)
 }
 
 // helperCodeRe is a helper's message code.
@@ -123,7 +135,7 @@ func refusalNote(id string, err error, fallback string) string {
 // helper refused with code, one its helper's MessageText words; detail
 // goes to the journal only. It runs as the gaming user.
 func WriteMessage(id, code, detail string) error {
-	if !manifest.ValidExtensionID(id) || !helperCodeRe.MatchString(code) || code == codeNotMounted || code == codeHookFailed {
+	if !ValidShortcutOwner(id) || !helperCodeRe.MatchString(code) || code == codeNotMounted || code == codeHookFailed {
 		return fmt.Errorf("message %q of %q is not a helper's", code, id)
 	}
 	return writeMessage(launchRecord{Code: code, ID: id, Detail: detail})
@@ -201,11 +213,11 @@ func (s *Service) pollMessages() {
 	}
 }
 
-// parseLaunchRecord reads a message file: a known code and a valid id,
-// with the detail on one line and bounded.
+// parseLaunchRecord reads a message file: a known code, a valid id and
+// key, with the detail on one line and bounded.
 func parseLaunchRecord(b []byte) (launchRecord, bool) {
 	var r launchRecord
-	if json.Unmarshal(b, &r) != nil || !manifest.ValidExtensionID(r.ID) {
+	if json.Unmarshal(b, &r) != nil || !ValidShortcutOwner(r.ID) || (r.Key != "" && !shortcutKeyRe.MatchString(r.Key)) {
 		return launchRecord{}, false
 	}
 	if r.Code != codeNotMounted && r.Code != codeHookFailed {
@@ -217,13 +229,19 @@ func parseLaunchRecord(b []byte) (launchRecord, bool) {
 	return r, true
 }
 
-// helperText is the sentence r's extension's helper has for its code.
+// helperText is the sentence r's extension's helper has for its code,
+// for its key when it has one and the helper words by key.
 func helperText(r launchRecord) (string, bool) {
 	w, ok := HelperFor(r.ID).(MessageWords)
 	if !ok || !helperCodeRe.MatchString(r.Code) {
 		return "", false
 	}
-	text, ok := w.MessageText(r.Code)
+	var text string
+	if kw, keyed := w.(KeyedMessageWords); keyed && r.Key != "" {
+		text, ok = kw.MessageTextFor(r.Code, r.Key)
+	} else {
+		text, ok = w.MessageText(r.Code)
+	}
 	return text, ok && text != ""
 }
 
@@ -231,6 +249,11 @@ func helperText(r launchRecord) (string, bool) {
 // name from its shipped descriptor (root's, in the image), or the one its
 // helper has for its own code.
 func (r launchRecord) text() string {
+	if _, keyed := HelperFor(r.ID).(KeyedMessageWords); keyed && r.Key != "" {
+		if text, ok := helperText(r); ok {
+			return text
+		}
+	}
 	if r.Code != codeNotMounted && r.Code != codeHookFailed {
 		if text, ok := helperText(r); ok {
 			return text

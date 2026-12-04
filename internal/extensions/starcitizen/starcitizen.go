@@ -16,11 +16,10 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/jasperaelvoet/vaporos/internal/config"
 	"github.com/jasperaelvoet/vaporos/internal/extensions"
 	"github.com/jasperaelvoet/vaporos/internal/extensions/descriptor"
+	"github.com/jasperaelvoet/vaporos/internal/gamedrive"
 	"github.com/jasperaelvoet/vaporos/internal/gamerfs"
 	"github.com/jasperaelvoet/vaporos/internal/sysd"
 )
@@ -30,7 +29,7 @@ const ID = "star-citizen"
 
 const (
 	shortcutKey  = "launcher"
-	markerName   = ".vaporos-drive" // in the prefix: the UUID of the filesystem it was made on
+	markerName   = gamedrive.Marker // in the prefix: the UUID of the filesystem it was made on
 	installerDir = "installer"
 	umuID        = "umu-starcitizen"
 	diskKey      = "disk"
@@ -40,7 +39,7 @@ const (
 var (
 	asGamer   = sysd.AsGamer
 	vosBin    = "/usr/bin/vos"
-	freeBytes = statfsFree
+	freeBytes = gamedrive.Free
 )
 
 func init() {
@@ -60,7 +59,7 @@ func games(d *descriptor.Descriptor) descriptor.Data {
 			}
 		}
 	}
-	return descriptor.Data{MinFreeGB: 150, FS: []string{"ext4", "btrfs", "xfs", "f2fs"}}
+	return descriptor.Data{MinFreeGB: 150, FS: gamedrive.Filesystems()}
 }
 
 func diskSetting(x *extensions.Ext) string {
@@ -98,7 +97,7 @@ func (helper) Install(ctx context.Context, x *extensions.Ext) error {
 		return fmt.Errorf("reading the mount table: %w", err)
 	}
 	old, same := readState(x.DataDir)
-	same = same && old.Prefix == p.Prefix()
+	same = same && old.Prefix == p.Dir()
 	var m mount
 	if same && !old.Removed {
 		m, err = onDrive(ms, p, old.UUID) // its files may be gone: Install puts them back
@@ -112,8 +111,8 @@ func (helper) Install(ctx context.Context, x *extensions.Ext) error {
 	if !slices.Contains(area.FS, m.FSType) {
 		return refuse(codeWrongFS, "the filesystem at %s is %s", m.Point, m.FSType)
 	}
-	if !safeRe.MatchString(p.Prefix()) {
-		return refuse(codeUnknownDrive, "%s has characters the RSI Launcher can't handle", p.Prefix())
+	if !gamedrive.SafePath(p.Dir()) {
+		return refuse(codeUnknownDrive, "%s has characters the RSI Launcher can't handle", p.Dir())
 	}
 	uuid, err := fsUUID(m.Source)
 	if err != nil {
@@ -129,12 +128,12 @@ func (helper) Install(ctx context.Context, x *extensions.Ext) error {
 
 	uid := gamerID()
 	if err := gamerfs.MkdirAll(p.Base, p.Rel, 0o755, uid, uid); err != nil {
-		return extensions.Refuse(codeCantWrite, fmt.Errorf("making %s: %w", p.Prefix(), err))
+		return extensions.Refuse(codeCantWrite, fmt.Errorf("making %s: %w", p.Dir(), err))
 	}
-	if err := gamerfs.WriteFile(p.Base, path.Join(p.Rel, markerName), []byte(uuid+"\n"), 0o644, uid, uid); err != nil {
-		return extensions.Refuse(codeCantWrite, fmt.Errorf("marking %s: %w", p.Prefix(), err))
+	if err := gamedrive.WriteMarker(p, uuid, uid, uid); err != nil {
+		return extensions.Refuse(codeCantWrite, fmt.Errorf("marking %s: %w", p.Dir(), err))
 	}
-	st := state{Disk: p.Disk, Prefix: p.Prefix(), UUID: uuid}
+	st := state{Disk: p.Disk, Prefix: p.Dir(), UUID: uuid}
 	if same && strings.EqualFold(old.UUID, uuid) {
 		// Steam keeps its shortcut meanwhile, and after a removal its own
 		// drive came back with the launcher on it.
@@ -249,11 +248,11 @@ func (helper) Remove(ctx context.Context, x *extensions.Ext, purge bool) error {
 	if _, err := onDrive(ms, p, st.UUID); err != nil {
 		return extensions.Refuse(codeFilesStay, err)
 	}
-	if _, err := asGamer(ctx, "rm", "-rf", "--one-file-system", "--", p.Prefix()); err != nil {
-		return extensions.Refuse(codeCantDelete, fmt.Errorf("deleting %s: %w", p.Prefix(), err))
+	if _, err := asGamer(ctx, "rm", "-rf", "--one-file-system", "--", p.Dir()); err != nil {
+		return extensions.Refuse(codeCantDelete, fmt.Errorf("deleting %s: %w", p.Dir(), err))
 	}
 	// <drive>/VaporOS goes too when nothing else is in it.
-	if _, err := asGamer(ctx, "rmdir", "--ignore-fail-on-non-empty", "--", filepath.Dir(p.Prefix())); err != nil {
+	if _, err := asGamer(ctx, "rmdir", "--ignore-fail-on-non-empty", "--", filepath.Dir(p.Dir())); err != nil {
 		log.Printf("star-citizen: %v", err)
 	}
 	return nil
@@ -316,14 +315,6 @@ func driveLines(x *extensions.Ext, st state) []extensions.StatusLine {
 		out = append(out, extensions.StatusLine{Text: fmt.Sprintf("You picked another drive. Star Citizen stays on %s until you remove it and add it again.", p.Name), Tone: "warning"})
 	}
 	return out
-}
-
-func statfsFree(p string) (uint64, error) {
-	var st unix.Statfs_t
-	if err := unix.Statfs(p, &st); err != nil {
-		return 0, err
-	}
-	return st.Bavail * uint64(st.Bsize), nil
 }
 
 func lastLine(s string) string {

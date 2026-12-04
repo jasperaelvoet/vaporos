@@ -87,7 +87,7 @@ function play(v) {
       let body;
       if (st.raw !== undefined) body = st.raw;
       else if (st.body !== undefined) body = JSON.stringify(st.body);
-      if (body !== undefined) headers['content-type'] = 'application/json';
+      if (body !== undefined && !Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json';
       const res = e.handle({ method, path: '/api/v1' + path, headers, body });
       Object.assign(rec, { kind: 'req', req: st.req });
       if (!res) {

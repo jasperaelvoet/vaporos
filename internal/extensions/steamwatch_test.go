@@ -90,7 +90,7 @@ func TestCheckAccounts(t *testing.T) {
 	e := newEnv(t)
 	s, _ := e.service()
 	var restarts []string
-	s.SetSteamRestarter(func(reason string) { restarts = append(restarts, reason) })
+	s.SetSteamRestarter(func(reason string, _ bool) { restarts = append(restarts, reason) })
 
 	s.checkAccounts() // Steam never ran
 	writeFile(t, filepath.Join(config.GamerHome, loginUsersRel), loginUsers)

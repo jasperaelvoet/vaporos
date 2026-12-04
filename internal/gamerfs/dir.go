@@ -13,6 +13,16 @@ func ReadDirNames(root, rel string, max int) ([]string, error) {
 	return readDirNames(root, parts, max)
 }
 
+// StatDir reports whether rel beneath root is a directory reached without
+// a symlink in any component. It never reads the directory's entries.
+func StatDir(root, rel string) error {
+	parts, err := split(root, rel, true)
+	if err != nil {
+		return err
+	}
+	return statDir(root, parts)
+}
+
 // Remove removes the file rel beneath root. A symlink there is removed
 // itself, never followed; a directory is an error.
 func Remove(root, rel string) error {

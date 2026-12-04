@@ -1,0 +1,38 @@
+{
+  "apps": [
+    {
+      "id": "aq3x7kd2mwp", "key": "aq3x7kd2mwp", "name": "Heroes of Might and Magic 3", "kind": "windows", "source": "installer",
+      "disk": "/var", "drive": {"label": "", "connected": true}, "state": "ready", "phase": "play", "error": "",
+      "files": [
+        {"path": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe", "size": 1546824, "received": 1546824},
+        {"path": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740)-1.bin", "size": 1021315072, "received": 1021315072}
+      ],
+      "bytes": 1022861896, "received": 1022861896, "installer": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe",
+      "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe", "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete", "args": [],
+      "candidates": [
+        {"target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe", "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete", "args": [], "label": "Heroes of Might and Magic 3 Complete", "from": "start-menu"},
+        {"target": "pfx/drive_c/GOG Games/HoMM 3 Complete/HD_Launcher.exe", "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete", "args": [], "label": "HoMM 3 HD Launcher", "from": "desktop"}
+      ],
+      "used": 2318000000, "steam": {"status": "added", "gameid": "15272261147437301760"}, "running": false, "job": null
+    },
+    {
+      "id": "ab5rn4tvhq2", "key": "ab5rn4tvhq2", "name": "Cave Story", "kind": "windows", "source": "zip",
+      "disk": "/var/mnt/Games", "drive": {"label": "Games", "connected": true}, "state": "ready", "phase": "play", "error": "",
+      "files": [{"path": "CaveStory.zip", "size": 6103224, "received": 6103224}],
+      "bytes": 6103224, "received": 6103224, "installer": "",
+      "target": "files/CaveStory/Doukutsu.exe", "workdir": "files/CaveStory", "args": [],
+      "candidates": [
+        {"target": "files/CaveStory/Doukutsu.exe", "workdir": "files/CaveStory", "args": [], "label": "Doukutsu", "from": "files"},
+        {"target": "files/CaveStory/DoConfig.exe", "workdir": "files/CaveStory", "args": [], "label": "DoConfig", "from": "files"}
+      ],
+      "used": 14200000, "steam": {"status": "pending"}, "running": false, "job": null
+    }
+  ],
+  "proton": true,
+  "streaming": false,
+  "limits": {"chunk": 16777216, "files": 4096, "receiving": 2},
+  "places": [
+    {"disk": "/var", "label": "", "free": 609852516352, "ok": true},
+    {"disk": "/var/mnt/Games", "label": "Games", "free": 418926258176, "ok": true}
+  ]
+}

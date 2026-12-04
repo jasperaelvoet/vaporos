@@ -97,6 +97,6 @@ func (s *Service) checkAccounts() {
 	s.missingAccounts = key
 	if key != "" {
 		log.Printf("extensions: Steam account %s is not set up for VaporOS yet", key)
-		s.restartSteam("a Steam account signed in")
+		s.restartSteam("a Steam account signed in", false)
 	}
 }

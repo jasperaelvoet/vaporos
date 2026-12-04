@@ -82,6 +82,7 @@ var fakeResources = map[string]string{
 	"install-probe":     "/install/probe",
 	"install-status":    "/install/status",
 	"extensions":        "/extensions",
+	"apps":              "/apps",
 }
 
 // defaultPreset is what TestDevServer serves without VOS_WEB_PRESET.

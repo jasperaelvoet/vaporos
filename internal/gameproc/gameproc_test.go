@@ -193,6 +193,37 @@ func TestGameRunning(t *testing.T) {
 	}
 }
 
+func TestRunningApps(t *testing.T) {
+	p := newProc(t)
+	pr := p.probe()
+	p.proc(1, 0, "/usr/lib/systemd/systemd\x00", "")
+	p.proc(901, 1000, gamescopeReaperLine, "")
+	p.proc(902, 1000, steamClientLine, "SteamAppId=0\x00")
+	p.proc(903, 0, gameLine, "")                                // not the gaming user
+	p.proc(904, 1000, "Z:\\game.exe\x00", "SteamAppId=440\x00") // not a reaper
+	if got := pr.RunningApps(); got == nil || len(got) != 0 {
+		t.Fatalf("nothing runs: %v", got)
+	}
+
+	p.proc(1200, 1000, shortcutLine, "")
+	p.proc(1300, 1000, gameLine, "")
+	p.proc(1301, 1000, installLine, "") // the same app, listed once
+	p.proc(1400, 1000, reaper+"\x00SteamLaunch\x00AppId=0\x00--\x00x\x00", "")
+	p.proc(1401, 1000, reaper+"\x00SteamLaunch\x00--\x00AppId=7\x00", "")
+	got := pr.RunningApps()
+	if len(got) != 2 || got[0] != 3228583970 || got[1] != 227300 {
+		t.Fatalf("got %v", got)
+	}
+
+	p.remove(1200)
+	if got := pr.RunningApps(); len(got) != 1 || got[0] != 227300 {
+		t.Fatalf("after the shortcut ended: %v", got)
+	}
+	if got := (Probe{ProcDir: filepath.Join(p.dir, "missing"), UID: 1000}).RunningApps(); got == nil || len(got) != 0 {
+		t.Fatalf("missing /proc: %v", got)
+	}
+}
+
 // A game can make its environment huge; the scan is bounded and still
 // finds SteamAppId past a very long variable.
 func TestGameRunningHugeEnviron(t *testing.T) {

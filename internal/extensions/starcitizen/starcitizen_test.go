@@ -17,6 +17,7 @@ import (
 
 	"github.com/jasperaelvoet/vaporos/internal/config"
 	"github.com/jasperaelvoet/vaporos/internal/extensions"
+	"github.com/jasperaelvoet/vaporos/internal/gamedrive"
 )
 
 const launcherPath = "/pfx/drive_c/Program Files/Roberts Space Industries/RSI Launcher/RSI Launcher.exe"
@@ -103,7 +104,7 @@ func TestInstallRefuses(t *testing.T) {
 		{"full", func(b *box) { b.free[b.mnt] = 120e9 }, "SATA1TB", codeNoSpace},
 		{"full system drive", func(b *box) { b.free[b.root] = 80e9 }, "/var", codeNoSpace},
 		{"not a game drive", func(*box) {}, "/var/lib/vos", codeUnknownDrive},
-		{"no UUID", func(b *box) { must(t, os.Remove(filepath.Join(byUUIDDir, gameUUID))) }, "SATA1TB", codeUnknownDrive},
+		{"no UUID", func(b *box) { must(t, os.Remove(filepath.Join(gamedrive.ByUUIDDir, gameUUID))) }, "SATA1TB", codeUnknownDrive},
 	} {
 		b := newBox(t)
 		newFeed(t, "2.17.0")

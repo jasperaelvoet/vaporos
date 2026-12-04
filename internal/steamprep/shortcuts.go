@@ -390,5 +390,6 @@ func (p *prep) removeArt(grid string, rec *ShortcutState) {
 
 // keepShortcuts reports whether owner's VaporOS shortcuts stay though
 // steam.json does not list them: always on a boot without extensions,
-// else while steam.json names or owns their extension.
+// else while steam.json names or owns their owner and does not list
+// them in full (complete).
 func (p *prep) keepShortcuts(owner string) bool { return p.extOff || p.want.keeps(owner) }

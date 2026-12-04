@@ -29,6 +29,18 @@ func readDirNames(root string, parts []string, max int) ([]string, error) {
 	return names, err
 }
 
+func statDir(root string, parts []string) error {
+	rootfd, err := openRoot(root, -1)
+	if err != nil {
+		return err
+	}
+	dfd, err := walkDirs(rootfd, root, parts, nil)
+	if err != nil {
+		return err
+	}
+	return unix.Close(dfd)
+}
+
 func remove(root string, parts []string) error {
 	rootfd, err := openRoot(root, -1)
 	if err != nil {

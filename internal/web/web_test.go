@@ -619,8 +619,13 @@ const (
 	// (loaded only when it opens), the PIN pad's "What is it?" and the
 	// screen hint. Both took 2 kB more, 1 kB from full, when the power plan
 	// came to System › Power: its card, script and styles are 4.4 kB raw.
-	budgetTotalRaw = 776_000 // every embedded static file of every set (fonts included), until the legacy UI is deleted
-	budgetNextRaw  = 534_000 // the next set's own files (static/app.css, static/pages/, static/js/)
+	// Both took 66 kB more, 3 kB from full, when System › Apps came: its
+	// page, add and program sheets, words (apps-words.js) and stylesheet are
+	// about 62 kB raw (19 kB gzipped), only on that page; 6 kB more for
+	// its focus keeping, finish retries, and the words of a refused path,
+	// an unreadable file and the rollback with apps.
+	budgetTotalRaw = 848_000 // every embedded static file of every set (fonts included), until the legacy UI is deleted
+	budgetNextRaw  = 606_000 // the next set's own files (static/app.css, static/pages/, static/js/)
 
 	// The next set (ARCH §3.3): what one page needs before it can paint and
 	// work, as served. Re-baselined when the page stylesheets and the web
@@ -629,14 +634,16 @@ const (
 	// import() calls a page makes as it starts began to count as critical:
 	// the old numbers only passed because none of that was measured. A page
 	// took 500 B more, 250 B from full on System › Power, when the power
-	// plan came there (1.3 kB gzipped).
-	budgetPageGz     = 58_500 // HTML + app.css + the page's stylesheets + head.js + the modules it loads at start, gzipped
+	// plan came there (1.3 kB gzipped), and 250 B more, 236 B from full on
+	// it, when core/api.js began to send an app's upload (a Blob body, an
+	// AbortSignal, a refusal's JSON on ApiError) for System › Apps.
+	budgetPageGz     = 58_750 // HTML + app.css + the page's stylesheets + head.js + the modules it loads at start, gzipped
 	budgetBarePageGz = 40_000 // sign-in and first-run setup
 	budgetInstallGz  = 52_000 // the installer wizard (its steps and the time zone list are in its HTML)
 	budgetCSSGz      = 14_000 // app.css as served: the shell, the tokens and the font faces
 	budgetPageCSSGz  = 4_000  // each static/pages/<page>.css as served
 	budgetModuleRaw  = 24_000 // any single module, before gzip
-	budgetLazyGz     = 37_000 // a page's on-demand import() modules together: 30,000 until the heat fields became canvases, whose painter (ui/thermal.js and heatmap.js, 6.5 kB) the PIN pad and the scene can load on any page
+	budgetLazyGz     = 38_000 // a page's on-demand import() modules together: 30,000 until the heat fields became canvases, whose painter (ui/thermal.js and heatmap.js, 6.5 kB) the PIN pad and the scene can load on any page; 37,000 until System › Apps added its error words and confirms (0.7 kB, which any page may load) and its two sheets
 )
 
 func TestAssetBudget(t *testing.T) {
@@ -1169,7 +1176,7 @@ func TestHeadScript(t *testing.T) {
 
 // pureModules touch no DOM, storage, location or network, and import only
 // each other, so jstest runs them under Node.
-var pureModules = []string{"js/fmt.js", "js/validate.js", "js/state.js", "js/summary.js", "js/copy.js", "js/confirms.js", "js/messages.js", "js/heatmap.js", "js/ext.js", "js/pages/devices-scale.js"}
+var pureModules = []string{"js/fmt.js", "js/validate.js", "js/state.js", "js/summary.js", "js/copy.js", "js/confirms.js", "js/messages.js", "js/heatmap.js", "js/ext.js", "js/apps-words.js", "js/pages/devices-scale.js"}
 
 func TestPureModules(t *testing.T) {
 	impure := regexp.MustCompile(`\b(?:document|window|localStorage|sessionStorage|location|navigator|EventSource)\b|\bfetch\(`)

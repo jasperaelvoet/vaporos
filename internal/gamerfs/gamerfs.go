@@ -67,12 +67,19 @@ type Option func(*options)
 
 type options struct {
 	dirPerm os.FileMode
+	noMkdir bool
 }
 
 // DirPerm sets the mode of directories WriteFile creates (default 0700).
 // Directories that already exist keep their owner and mode.
 func DirPerm(perm os.FileMode) Option {
 	return func(o *options) { o.dirPerm = perm.Perm() }
+}
+
+// NoMkdir makes OpenWriteAt refuse a missing directory instead of making
+// it, so a write never lands in the empty mount point a drive leaves.
+func NoMkdir() Option {
+	return func(o *options) { o.noMkdir = true }
 }
 
 // Open opens the regular file rel beneath root for reading. The caller

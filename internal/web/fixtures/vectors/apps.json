@@ -1,0 +1,100 @@
+{
+  "description": "Apps: what adding, uploading, changing and starting an app refuse (names, files, the installer, targets, arguments and phases, in userapps' words), an upload in chunks that resumes at what the box has, a zip that unpacks and is scanned, an installer that runs in the stream and is scanned when it closes, Restart Steam, a program to choose, Add to Steam again and a session's start that adds the pending tiles.",
+  "vectors": [
+    {
+      "name": "apps-refusals",
+      "preset": "idle",
+      "ignore_topics": ["power.idle"],
+      "steps": [
+        {"req": "GET /apps", "passive": true, "expect": {"body": {"apps": [{"id": "aq3x7kd2mwp", "steam": {"status": "added"}}, {"id": "ab5rn4tvhq2", "steam": {"status": "pending"}}], "streaming": false, "proton": true}}},
+        {"req": "POST /apps", "body": {"name": " ", "source": "exe", "disk": "/var", "files": [{"path": "game.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "the name is empty"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "exe", "disk": "/var", "files": [{"path": "../game.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "\"../game.exe\": the name \"..\" is not allowed"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "zip", "disk": "/var", "files": [{"path": "game.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "a zip source is one .zip"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "installer", "disk": "/var", "files": [{"path": "a.exe", "size": 1}, {"path": "b.msi", "size": 1}]}, "expect": {"status": 400, "body": {"error": "say which file is the installer"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "installer", "disk": "/var", "files": [{"path": "set%up.exe", "size": 1}], "installer": "set%up.exe"}, "expect": {"status": 400, "body": {"error": "the installer's path \"set%up.exe\" holds a character cmd would misread"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "folder", "disk": "/var", "files": [{"path": "G/a.exe", "size": 1}, {"path": "g/A.EXE", "size": 1}]}, "expect": {"status": 400, "body": {"error": "\"g/A.EXE\" is there twice, or is a folder too"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "exe", "disk": "/var", "files": [{"path": "big.exe", "size": 2199023255552}]}, "expect": {"status": 400, "body": {"error": "\"big.exe\": bad size 2199023255552"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "exe", "disk": "/var/mnt/Nope", "files": [{"path": "game.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "\"/var/mnt/Nope\" is no drive apps can go on"}}},
+        {"req": "POST /apps", "body": {"name": "Game", "files": 7}, "expect": {"status": 400}},
+        {"req": "POST /apps", "raw": "{", "expect": {"status": 400}},
+        {"req": "POST /apps", "body": {"name": "Game", "source": "exe", "disk": "/mnt/Games", "files": [{"path": "game.exe", "size": 500000000000}]}, "expect": {"status": 507, "body": {"code": "no-space", "need": 500000000000, "free": 418926258176}}},
+        {"req": "PUT /apps/anope2aaaaa", "body": {"name": "x"}, "expect": {"status": 404, "body": {"error": "no such app"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp", "body": {"name": "\t"}, "expect": {"status": 400, "body": {"error": "name: the name is empty"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp", "body": {"target": "pfx/drive_c/windows/system32/notepad.exe"}, "expect": {"status": 400, "body": {"error": "target: \"pfx/drive_c/windows/system32/notepad.exe\" is part of Wine"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp", "body": {"target": "files/readme.txt"}, "expect": {"status": 400, "body": {"error": "target: \"files/readme.txt\" is not an .exe"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp", "body": {"args": ["50%"]}, "expect": {"status": 400, "body": {"error": "arguments: the argument \"50%\" holds \", % or a control character"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp", "body": {"phase": "later"}, "expect": {"status": 400, "body": {"error": "phase: \"later\" is none"}}},
+        {"req": "PUT /apps/ab5rn4tvhq2", "body": {"phase": "install"}, "expect": {"status": 400, "body": {"error": "phase: only an installer runs again"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/start", "body": {}, "expect": {"status": 409, "body": {"reason": "not-streaming"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/readd", "body": {}, "expect": {"status": 409, "body": {"reason": "not-deleted"}}},
+        {"req": "POST /apps/anope2aaaaa/finish", "body": {}, "expect": {"status": 404, "body": {"error": "no such app"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/finish", "body": {}, "expect": {"status": 200, "body": {"id": "aq3x7kd2mwp", "state": "ready"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/files/0?offset=0", "body": {}, "expect": {"status": 415, "body": {"error": "send the bytes as application/octet-stream"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/files/0?offset=0", "raw": "", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 409, "body": {"received": 1546824}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/files/9?offset=0", "raw": "x", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 404, "body": {"error": "no such file"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/files/0?offset=-1", "raw": "x", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 400, "body": {"error": "offset must be the bytes already received"}}},
+        {"req": "POST /apps/restart-steam", "body": {}, "expect": {"status": 200, "body": {"restarting": false}, "events": []}}
+      ]
+    },
+    {
+      "name": "apps-zip",
+      "preset": "idle",
+      "ignore_topics": ["power.idle"],
+      "steps": [
+        {"req": "POST /apps", "body": {"name": " Celeste ", "source": "zip", "disk": "/state", "files": [{"path": "Celeste.zip", "size": 8}]}, "expect": {"status": 201, "body": {"id": "anewaaaaaab", "key": "anewaaaaaab", "name": "Celeste", "disk": "/var", "state": "receiving", "phase": "play", "installer": "", "bytes": 8, "received": 0, "steam": {"status": "pending"}, "job": null}, "events": [["apps.state", {"apps": [{}, {}, {"id": "anewaaaaaab"}]}]]}},
+        {"req": "PUT /apps/anewaaaaaab/files/0?offset=0", "raw": "abcd", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 200, "body": {"received": 4}}},
+        {"req": "PUT /apps/anewaaaaaab/files/0?offset=0", "raw": "abcd", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 409, "body": {"received": 4}}},
+        {"req": "PUT /apps/anewaaaaaab/files/0?offset=4", "raw": "0123456789", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 400, "body": {"error": "these bytes go past the file's size"}}},
+        {"req": "POST /apps/anewaaaaaab/finish", "body": {}, "expect": {"status": 409, "body": {"reason": "incomplete"}}},
+        {"req": "PUT /apps/anewaaaaaab/files/0?offset=4", "raw": "efgh", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 200, "body": {"received": 8}}},
+        {"req": "POST /apps", "body": {"name": "Two", "source": "exe", "disk": "/var", "files": [{"path": "two.exe", "size": 1}]}, "expect": {"status": 201, "body": {"id": "anewaaaaaac"}}},
+        {"req": "POST /apps", "body": {"name": "Three", "source": "exe", "disk": "/var", "files": [{"path": "three.exe", "size": 1}]}, "expect": {"status": 409, "body": {"reason": "too-many"}}},
+        {"req": "POST /apps/anewaaaaaab/finish", "body": {}, "expect": {"status": 200, "body": {"state": "unpacking", "job": {"kind": "unpack"}}}},
+        {"req": "DELETE /apps/anewaaaaaab", "expect": {"status": 409, "body": {"reason": "busy"}}},
+        {"wait": {"topic": "apps.state", "data": {"apps": [{}, {}, {"id": "anewaaaaaab", "state": "ready", "job": null}, {}]}}, "expect": {"matched": true}},
+        {"req": "GET /apps", "passive": true, "expect": {"body": {"apps": [{}, {}, {"id": "anewaaaaaab", "state": "ready", "target": "files/Celeste/Celeste.exe", "workdir": "files/Celeste", "candidates": [{"from": "files", "label": "Celeste"}], "used": 16}, {"id": "anewaaaaaac"}]}}},
+        {"req": "DELETE /apps/anewaaaaaab", "expect": {"status": 200, "body": {}}},
+        {"req": "PUT /apps/anewaaaaaab/files/0?offset=8", "raw": "x", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 410, "body": {"error": "this app was removed"}}}
+      ]
+    },
+    {
+      "name": "apps-install-run",
+      "preset": "apps-installing",
+      "ignore_topics": ["power.idle"],
+      "steps": [
+        {"req": "GET /apps", "passive": true, "expect": {"body": {"streaming": true, "apps": [{"id": "aq3x7kd2mwp", "running": false}, {"id": "ag3wq5nbtke", "phase": "install", "running": true}]}}},
+        {"req": "POST /apps/restart-steam", "body": {}, "expect": {"status": 409, "body": {"reason": "game-running"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/start", "body": {}, "expect": {"status": 409, "body": {"reason": "game-running"}}},
+        {"req": "DELETE /apps/ag3wq5nbtke", "expect": {"status": 409, "body": {"reason": "running"}}},
+        {"wait": {"topic": "apps.state", "data": {"apps": [{}, {"id": "ag3wq5nbtke", "phase": "play", "job": null}]}}, "expect": {"matched": true}},
+        {"req": "GET /apps", "passive": true, "expect": {"body": {"apps": [{}, {"id": "ag3wq5nbtke", "phase": "play", "running": false, "target": "pfx/drive_c/Program Files (x86)/Disco Elysium/Disco Elysium.exe", "candidates": [{"from": "start-menu", "label": "Disco Elysium"}]}]}}},
+        {"req": "POST /apps/aq3x7kd2mwp/start", "body": {}, "expect": {"status": 200, "body": {"started": true}, "events": [["apps.state", {"apps": [{"running": true}, {}]}]]}},
+        {"wait": {"topic": "apps.state", "data": {"apps": [{"running": false}, {}]}}, "expect": {"matched": true}},
+        {"req": "POST /apps/restart-steam", "body": {}, "expect": {"status": 200, "body": {"restarting": true}}},
+        {"sleep": 1500}
+      ]
+    },
+    {
+      "name": "apps-pick-readd",
+      "preset": "apps-pick",
+      "ignore_topics": ["power.idle"],
+      "steps": [
+        {"req": "POST /apps/ah7mxc2pzrf/scan", "body": {}, "expect": {"status": 200, "body": {"target": "", "error": "", "candidates": [{}, {}, {}]}}},
+        {"req": "PUT /apps/ah7mxc2pzrf", "body": {"target": "pfx/drive_c/GOG Games/Baldur's Gate II Enhanced Edition/Baldur.exe"}, "expect": {"status": 200, "body": {"target": "pfx/drive_c/GOG Games/Baldur's Gate II Enhanced Edition/Baldur.exe", "workdir": "pfx/drive_c/GOG Games/Baldur's Gate II Enhanced Edition", "args": []}}},
+        {"req": "PUT /apps/ah7mxc2pzrf", "body": {"target": "pfx/drive_c/GOG Games/Baldur's Gate II Enhanced Edition/Lang/Setlang.exe"}, "expect": {"status": 200, "body": {"workdir": "pfx/drive_c/GOG Games/Baldur's Gate II Enhanced Edition/Lang", "args": ["--lang", "en_US"]}}},
+        {"req": "PUT /apps/ah7mxc2pzrf", "body": {"target": "pfx/drive_c/Games/Other.exe", "args": ["-w", "two words"]}, "expect": {"status": 200, "body": {"target": "pfx/drive_c/Games/Other.exe", "workdir": "pfx/drive_c/Games", "args": ["-w", "two words"]}}},
+        {"req": "POST /apps/aj2tbn6kwqd/scan", "body": {}, "expect": {"status": 200, "body": {"error": "nothing-found", "candidates": [], "target": ""}}},
+        {"req": "POST /apps/ak5vfr3hmye/scan", "body": {}, "expect": {"status": 409, "body": {"reason": "not-ready"}}},
+        {"req": "PUT /apps/ak5vfr3hmye", "body": {"args": []}, "expect": {"status": 409, "body": {"reason": "not-ready"}}},
+        {"req": "POST /apps/am4qcd7xnts/readd", "body": {}, "expect": {"status": 200, "body": {"key": "am4qcd7xnts-1", "steam": {"status": "pending"}}}},
+        {"req": "POST /apps/am4qcd7xnts/readd", "body": {}, "expect": {"status": 409, "body": {"reason": "not-deleted"}}},
+        {"req": "PUT /apps/am4qcd7xnts", "body": {"name": "Portal: Stories"}, "expect": {"status": 200, "body": {"name": "Portal: Stories", "key": "am4qcd7xnts-1"}}},
+        {"req": "DELETE /apps/ak5vfr3hmye", "expect": {"status": 200, "body": {}}},
+        {"event": ["session.begin", {"client": "Desk", "mode": "1920x1080@60", "hdr": false, "app": "Steam"}]},
+        {"req": "GET /apps", "passive": true, "expect": {"body": {"streaming": true, "apps": [{}, {}, {"id": "am4qcd7xnts", "steam": {"status": "added", "gameid": "16341167224809062400"}}]}}},
+        {"req": "POST /apps/am4qcd7xnts/start", "body": {}, "expect": {"status": 200, "body": {"started": true}}},
+        {"req": "POST /apps/ah7mxc2pzrf/start", "body": {}, "expect": {"status": 409, "body": {"reason": "game-running"}}}
+      ]
+    }
+  ]
+}

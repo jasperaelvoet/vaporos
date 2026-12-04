@@ -31,6 +31,8 @@ const (
 	// watchCooldown gives a restarted Sunshine time to come back before
 	// the watchdog may act again.
 	watchCooldown = 60 * time.Second
+	// maxPlaneQuiet bounds the quiet window of a planned Steam restart.
+	maxPlaneQuiet = 3 * time.Minute
 	// maxWatchHits bounds memory at high frame rates.
 	maxWatchHits = 4096
 )

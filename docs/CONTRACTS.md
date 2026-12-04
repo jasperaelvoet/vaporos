@@ -42,11 +42,12 @@ multi-call:
 | `vos ext catalog --stage DIR --out DIR` | build: from `ext-<id>.raw`, `<id>.json`, `<id>.build.json` (check-tree's `--json`) and the optional `<id>.key` and `<id>.packages.txt` in DIR, write `extensions.list`, `extensions.json` (the manifest's `extensions` object) and `descriptors/<id>.json` (with the `build` section) |
 | `vos ext digest FILE...` | prints `<fs-verity digest>  <file>` per file |
 | `vos ext fetch [--from SRC] [--version V] [--state-dir DIR] [--seed [--repair]] [ids...]` | fetch and seal into the store the extension images of version V (default: the booted image's) from SRC (default: config.json's `update.source`; a registry at the tag V, replacing any tag in SRC). It reads and verifies V's signed manifest as `vos update` does and refuses a source that serves another version, then fetches the images the store lacks of `ids` (default: `wanted` ∪ the manifest's core; with `--seed` core is always added), with their requirements, as vosd does (see Extensions). It stops at a disk that cannot seal (fs-verity unsupported) or a source that cannot be reached, and without `--state-dir` fetches nothing when the boot report has reason `no-verity`; the images left are reported as not sealed. `--state-dir` uses DIR as `/var/lib/vos` (the installer's target). `--seed` (needs `--from`) then, under the update lock and then the store lock, writes `slots/a.json` from the manifest, `wanted` (the ids given less core; without ids an existing `wanted` stays, else it is written empty) and a new `pending` set with `tries` 2 of core and the ids given (with `--repair`, core only), with their requirements, as far as their images sealed (none when none did). It never writes `enabled`: the first boot is that set's trial, which `vos health` promotes. `--repair` first removes `slots/b.json`, `enabled`, `pending` and `failed` (`wanted` stays, and vosd proposes the rest of it through a trial). Prints `{"bytes":N,"total":N}` lines on stdout (the bytes of the run's missing images, never going down, ending at the total); exit 0 when every image is sealed, 1 when one is not or anything else fails (reasons on stderr; `--seed` still seeds what sealed), 2 on bad arguments |
-| `vos ext launch [--app N\|--shortcut ID/KEY] [--] CMD [ARGS...]` | Steam launch dispatcher, run as `vapor` from the launch options `vos steam prepare` writes (see Extensions, Steam). Its options end at `--` or at the first other word, CMD, after which nothing is read: N is a Steam app id (decimal, 1–4294967295), ID/KEY an extension id and one of its shortcut keys, and at most one of them is given. What starts is, in order: `--app` or `--shortcut`; the `AppId=` of Steam's reaper line when CMD is one (as in Units, Display policy); `SteamAppId`, then `SteamGameId` in its environment. An id with the top bit set, or a shortcut's game id (`(appid << 32) \| 0x02000000`), names an extension's shortcut when `/var/lib/vos/ext/steam.json` lists one with that app id (`crc32("<owner>/<key>") \| 0x80000000`) or prepare's record holds it, and nothing otherwise. For an app it runs the launch hooks of the extensions steam.json lists in that app's `hooks` and `/run/vos/extensions.json` names as mounted, in that file's (catalog) order; for a shortcut, its extension's hook, refusing when that extension is not mounted (also when the report cannot be read). A hook is Go in `vos` (`Helper.LaunchHook`) that may rewrite the command and add to its environment; the programs a hook starts run without `LD_PRELOAD`, `LD_LIBRARY_PATH` and the `STEAM_RUNTIME*` and `PRESSURE_VESSEL*` variables, while the command keeps Steam's environment. It then execs the command (looked up in `PATH` unless absolute; `argv[0]` as given); with no hook to run that is CMD with ARGS and the environment unchanged. A refusal, a hook's error or a hook that leaves no command is exit 1, with the extension, the code and the detail on stderr and in a record for vosd: `$XDG_RUNTIME_DIR/vos/ext-messages/<unix nanoseconds>.json` (`/run/user/<uid>` without an absolute `XDG_RUNTIME_DIR`), `{"code":"not-mounted\|hook-failed\|<helper code>","id":"<extension id>","detail":"..."}` (`not-mounted`: a shortcut whose extension is not mounted; `hook-failed`: a hook's error, or a hook that left no command; a helper's code: a hook's refusal its helper words, see Extensions, Dispatcher messages), written to a temp file and renamed, its `detail` on one line and cut to 300 characters so the record always fits what vosd reads. Once Steam stopped the launch (SIGTERM or SIGINT), which it checks after each hook, whatever the hook returned, and before the exec, it is exit 1 with no record, and nothing more runs. Exit 2 on bad arguments, 1 when it refuses or CMD cannot be run |
+| `vos ext launch [--app N\|--shortcut ID/KEY] [--] CMD [ARGS...]` | Steam launch dispatcher, run as `vapor` from the launch options `vos steam prepare` writes (see Extensions, Steam). Its options end at `--` or at the first other word, CMD, after which nothing is read: N is a Steam app id (decimal, 1–4294967295), ID/KEY an extension id, or the built-in owner `apps` (see Apps), and one of its shortcut keys, and at most one of them is given. What starts is, in order: `--app` or `--shortcut`; the `AppId=` of Steam's reaper line when CMD is one (as in Units, Display policy); `SteamAppId`, then `SteamGameId` in its environment. An id with the top bit set, or a shortcut's game id (`(appid << 32) \| 0x02000000`), names an extension's shortcut when `/var/lib/vos/ext/steam.json` lists one with that app id (`crc32("<owner>/<key>") \| 0x80000000`) or prepare's record holds it, and nothing otherwise. For an app it runs the launch hooks of the extensions steam.json lists in that app's `hooks` and `/run/vos/extensions.json` names as mounted, in that file's (catalog) order; for a shortcut, its extension's hook, refusing when that extension is not mounted (also when the report cannot be read); for a shortcut of `apps`, which no extension owns, the Apps hook built into `vos`, without looking at the report. A hook is Go in `vos` (`Helper.LaunchHook`) that may rewrite the command, add to its environment and name the directory it starts in (`Launch.Dir`: an absolute, clean path, or `""` for the dispatcher's own; any other is `hook-failed`); the programs a hook starts run without `LD_PRELOAD`, `LD_LIBRARY_PATH` and the `STEAM_RUNTIME*` and `PRESSURE_VESSEL*` variables, while the command keeps Steam's environment. It then changes to `Launch.Dir` when a hook named one (failing that is exit 1, as a command that cannot be run) and execs the command (looked up in `PATH` unless absolute; `argv[0]` as given); with no hook to run that is CMD with ARGS, the environment and the directory unchanged. A refusal, a hook's error or a hook that leaves no command is exit 1, with the extension, the code and the detail on stderr and in a record for vosd: `$XDG_RUNTIME_DIR/vos/ext-messages/<unix nanoseconds>.json` (`/run/user/<uid>` without an absolute `XDG_RUNTIME_DIR`), `{"code":"not-mounted\|hook-failed\|<helper code>","id":"<extension id or apps>","key"?:"<shortcut key>","detail":"..."}` (`key`: the shortcut's key for a shortcut's launch, omitted otherwise; `not-mounted`: a shortcut whose extension is not mounted; `hook-failed`: a hook's error, or a hook that left no command; a helper's code: a hook's refusal its helper words, see Extensions, Dispatcher messages), written to a temp file and renamed, its `detail` on one line and cut to 300 characters so the record always fits what vosd reads. Once Steam stopped the launch (SIGTERM or SIGINT), which it checks after each hook, whatever the hook returned, and before the exec, it is exit 1 with no record, and nothing more runs. Exit 2 on bad arguments, 1 when it refuses or CMD cannot be run |
 | `vos ext action ID NAME [--args JSON]` | runs action NAME of extension ID through its helper (Go in `vos`, `Helper.Action`) in this process, with its shipped descriptor, its settings and its data areas; vosd runs it as `vapor` for every action whose `run_as` is not `root` (see Extensions, Control center). `--args` (or `--args=JSON`) is a JSON object. It refuses an extension `/run/vos/extensions.json` does not name as mounted, and an action with `run_as` `root` when it does not run as root. Exit 0 when the action ran, 1 when it failed (why, as the last line on stderr), 2 on bad arguments, 3 when the extension has no such action |
 | `vos ext coolercontrol prepare` / `fans snapshot` / `fans restore` | the steps of the CoolerControl extension's `coolercontrold.service`, as root (see Extensions, CoolerControl): exit 0, 1 on failure (a failed `prepare` stops the start), 2 on bad arguments |
 | `vos ext star-citizen fetch-installer --prefix DIR` | as `vapor` (it refuses as root), run by the star-citizen helper's install: downloads the RSI Launcher's installer that the publisher's `latest.yml` names into `DIR/installer/`, resuming and checking it, and prints `{"installer","version"}` (see Extensions, Star Citizen). DIR must be the prefix `state.json` records for a setup (not marked `removed`), its files in reach. When it refuses, the detail goes to stderr and then one line to stdout, `{"refused":"<code>"}` with one of its codes, which Install shows as that code's sentence; nothing else it prints reaches the card. Exit 0, 1 on failure, 2 on bad arguments |
 | `vos ext truckersmp sync\|mp ets2\|ats\|handoff ets2\|ats ID NONCE\|setup\|copy-profiles` | TruckersMP's own commands, as `vapor` only (exit 2 as root or on bad arguments; see Extensions, TruckersMP): `sync` brings the mod's files up to date and prints `{"bytes":N,"total":N}` lines (`total` 0 while the whole size is not known; exit 3 while another sync runs, 4 when the version API does not vouch for a wanted game's core library, 5 when the files do not fit, after a `{"short":N}` line); `mp` starts multiplayer through Steam; `handoff` is what `mp` runs in the transient unit; `setup` copies the injector into the home data area; `copy-profiles` copies the Linux builds' profiles into the Proton prefixes. Exit 0, or 1 with the reason as the last line on stderr |
+| `vos apps unpack --root R --zip REL` / `scan --root R [--check REL]` / `purge --dir D` | Apps' own commands, as `vapor` only (exit 2 as root or on bad arguments), which vosd runs through `sysd.GamerCommand` (`sysd.AsGamer`'s `runuser`) so that root never reads an archive, a `.lnk` or a prefix's tree (see Apps). R must be the root of an app apps.json records, and D a trash folder (`.trash-<id>-<n>`) in a place's `apps/` folder, on a drive that is connected (as Apps, *Places*, judges it). `unpack` extracts the zip `R/files/REL` into `R/files/` (Apps, *Unpack*), with `{"bytes":N,"total":N}` progress lines on stderr, and prints `{}`; `scan` prints `{"candidates":[…],"used":N}` (Apps, *Scan*; each candidate with `"new":true` when it, or its `.lnk`, was modified after `.vaporos/installing`, which vosd's pick goes by and does not record), with `--check` only `{"candidate":{…}}` for the one program REL, which a person typed; `purge` deletes D (`rm -rf --one-file-system`, done in Go on descriptors) and prints `{}`, also when D is gone already. When one refuses, it writes the detail to stderr and then `{"refused":"<code>"}` to stdout, one of its codes: `drive-not-connected` or `files-missing` (the place's judgement; `purge` only checks that the drive is mounted at its folder), `unpack`'s `bad-archive`, `no-space` and `unpack-failed`, `scan`'s `scan-failed` and `--check`'s `not-a-program`, and `purge`'s `purge-failed`. Exit 0, 1 when it refuses or fails |
 | `vos index IMAGE` | writes `IMAGE.idx`, the block index of a root image (the build runs it; see "Block index") |
 | `vos steam prepare [--unwrap]` | as `vapor`, before every start of Steam and after every stop (`vos-gamescope.service`), and from vosd when `dispatcher` turns false and that unit is down or stops within 30 s: brings Steam's files in line with `/var/lib/vos/ext/steam.json` (compatibility tools, launch options through `vos ext launch`, shortcuts and their art, branches) within 5 s; `--unwrap` takes the dispatcher and VaporOS's compatibility tools back out, which vosd runs right before a restart or power off of its own whose next start goes back to a VaporOS built before extensions (see Extensions, Steam, Going back). Does nothing as root; exit 0, 2 on bad arguments |
 | `vos-generator` (argv[0], systemd generator symlink) | mount units and SSH from config.json; wants for the services of mounted extensions and the trial drop-in (see Units) |
@@ -87,6 +88,9 @@ The build embeds the version with `-ldflags "-X main.version=… -X main.commit=
 | `/run/user/1000/vos/truckersmp-mp.json` | `vos ext truckersmp mp` | the multiplayer flag TruckersMP's launch hook takes once (see Extensions, TruckersMP) |
 | `~vapor/.local/share/vaporos/ext/truckersmp/` | `vos ext truckersmp` | TruckersMP's home data area: `bin/truckersmp-cli.exe`, the mod in `files/`, `manifest.json`, `partial/`, `.sync.lock` (see Extensions, TruckersMP) |
 | `/var/lib/vos/ext/data/truckersmp/branch.json` | vosd | the Steam branch each game stays on for TruckersMP (see Extensions, TruckersMP) |
+| `/var/lib/vos/apps.json` | vosd | the apps people added, their files, places, phases and programs, and the Steam keys given up (root's, 0644; see Apps) |
+| `~vapor/.local/share/vaporos/apps/<id>/` | vosd, `vos apps`, the Apps hook, Proton | an app's root on the system drive: its uploads in `files/`, its Proton prefix, `.vaporos/` (see Apps, *Places*); trash beside it as `.trash-<id>-<n>` |
+| `/var/mnt/<name>/VaporOS/apps/<id>/` | vosd, `vos apps`, the Apps hook, Proton | an app's root on a game drive, as on the system drive, with the drive's marker `.vaporos-drive` |
 | `/run/vos/ext-trial-ok` | `vos health` | the number of the set whose extension trial passed health this boot (one line, written atomically), so vosd can promote it when health could not (see Health) |
 | `/run/modprobe.d/vos-ext.conf` | initramfs | kernel module options of the mounted extensions |
 | `/run/systemd/system.conf.d/50-vos-trial.conf` | initramfs | `[Manager]` `RuntimeWatchdogSec=60s`, on trial boots only (see Extensions, Trial and promotion) |
@@ -103,7 +107,8 @@ Tests override these through the package variables in `internal/config`.
 ## Users
 
 - `vapor` (uid/gid 1000) is created by sysusers. It is in groups `input render video seat audio`, has no password, lingers, and its home is `/var/home/vapor`. It runs gamescope, Steam, Sunshine and PipeWire as user units.
-- `vosd` (root) reads and writes under `/var/home/vapor` and `/run/user/1000` only through `internal/gamerfs`: no symlink is followed in any component, every step is relative to a directory descriptor, and only regular files are read (bounded, non-blocking).
+- `vosd` (root) reads and writes under `/var/home/vapor` and `/run/user/1000` only through `internal/gamerfs`: no symlink is followed in any component, every step is relative to a directory descriptor, and only regular files are read (bounded, non-blocking). The same holds in an app's root on a game drive (see Apps), reached from the drive's mount point. An upload's chunks are written in place through `gamerfs.OpenWriteAt(root, rel, perm, uid, gid)`: it opens the file `O_WRONLY|O_CREAT|O_NOFOLLOW` beneath root (the directories walked as descriptors and made as uid's when missing, 0700 unless the caller names a mode; with `gamerfs.NoMkdir()` a missing directory is an error instead, as for an upload's chunks, so a drive unmounted between the place's judgement and the write never gets folders in its empty mount point), sets uid, gid and perm through the descriptor when it created the file, and refuses a file that is not regular, has more than one link or is not uid's; it never truncates on open, so writes go to the offset the caller gives.
+- Archives, `.lnk` files and the trees inside Proton prefixes are read only as `vapor` (`vos apps unpack`, `scan` and `purge`, through `sysd.GamerCommand`; see Apps): in an app's root vosd as root makes the folders, writes the uploads, `.vaporos/start` and the marker, moves the root into the trash, and looks at nothing but whether the root is a directory reached without a symlink (`gamerfs.StatDir`, which reads no entries), the marker, and the sizes and modification times of the uploads and of `.vaporos/installing`, all through gamerfs.
 - `root` is locked.
 - The web admin is `admin`, with the password in `auth.json` only (not a Unix account). Passwords are 8–1024 characters (`auth.ValidatePassword`), everywhere a password is set.
 - Debug images (`image.json.debug=true`) autologin root on the ttyS0 serial console. Release images have no gettys at all.
@@ -465,10 +470,11 @@ is the build's input key: an image is rebuilt only when it changes. It is the
 sha256 of the descriptor, `files/`, the resolved package files, the `fetch[]`
 sha256s, the build scripts, the mkfs flags and the requirements' keys. Ids match
 `^[a-z][a-z0-9-]{0,31}$` and are not `skip-once`, a word vosd's routes use
-where an id goes (`/extensions/skip-once`; the descriptor, the catalog and the
-manifest all refuse it); `requires` must name extensions of the same manifest,
-without cycles. The OCI artifact carries each image as a layer titled
-`ext-<id>.raw` (media type `application/vnd.vaporos.extension.v1.erofs`); http
+where an id goes (`/extensions/skip-once`), or `apps`, the Steam shortcut
+owner built into `vos` (see Apps; the descriptor, the catalog and the
+manifest all refuse both, `manifest.ValidExtensionID`); `requires` must
+name extensions of the same manifest, without cycles. The OCI artifact
+carries each image as a layer titled `ext-<id>.raw` (media type `application/vnd.vaporos.extension.v1.erofs`); http
 and directory sources serve it by that name next to `manifest.json`.
 
 **Store** (`/var/lib/vos/ext/`, root's):
@@ -720,10 +726,10 @@ ones through a trial once it can.
 
 **Steam** (installed systems only; `vos steam prepare` is
 `internal/steamprep`, vosd's side `internal/extensions`; the files' formats
-are Steam's). Extensions change Steam's own files only through
-`vos steam prepare`, which runs as `vapor` while Steam is down: before
-every start of Steam and after every stop. vosd says what is wanted and
-reads what was done; it never edits those files for an extension (it
+are Steam's). Extensions, and Apps (see Apps), change Steam's own files
+only through `vos steam prepare`, which runs as `vapor` while Steam is
+down: before every start of Steam and after every stop. vosd says what is
+wanted and reads what was done; it never edits those files for an extension (it
 only starts prepare as `vapor`, see `dispatcher` and *Going back*). Two
 exceptions, neither an extension's: vosd changes Steam's display scale
 (gamepadui's scale factor and its automatic switch) and Steam's idle
@@ -737,30 +743,42 @@ never edits `config.vdf` or any other file of Steam's for them.
 vosd atomically and only when its bytes change: at start before its first
 reconcile, after every reconcile, when the control center adds or
 removes an extension, changes its settings or runs one of its actions,
-when what the other slot boots may have changed (a stage of vosd's once it
+when Apps adds, renames or removes an app or adds one to Steam again (see
+Apps), when what the other slot boots may have changed (a stage of vosd's once it
 recorded the idle slot's `slots/<slot>.json`, and again when that stage
 ends; a rollback; an activation, before its restart), and about once a
 minute (which also catches `vos update` and `vos rollback` run from a
 shell). The minute's check, the launch messages and the account check run
 on their own in vosd, apart from the reconciles. When the file changes
 in more than `owners`, vosd asks for a Steam restart (see Units, Display
-policy). A change of `owners` alone (adding or removing an extension that
+policy), as a person's request when the change is one a person made in
+Apps. That flag reaches whichever write carries the person's change: when
+another sync (the minute's, a reconcile) already wrote it, the person's
+sync finds nothing to write and marks the pending restart as a person's
+(`display.Manager.PromoteSteam`, which asks nothing when none is pending),
+and when the person's sync fails, the next sync asks as theirs. A change of
+`owners` alone (adding or removing an extension that
 sets nothing in Steam, such as CoolerControl, or a boot that no longer
 mounts one) is written and restarts nothing: `owners` only decide which
 shortcuts prepare removes, and prepare runs at the next Steam start
-anyway. A file that cannot be read or parsed counts as changed.
+anyway. Nor does the first `complete` written over a file from before it
+existed (an update to a release with Apps: that prepare had no apps' tiles
+for it to govern). A file that cannot be read or parsed counts as changed.
 ```json
 {"set":"<n>","dispatcher":true,"default_compat_tool":"proton-cachyos-slr",
  "apps":[{"app":227300,"compat_tool":"proton-cachyos-slr","hooks":["truckersmp"],"beta":{"branch":"temporary_1_61","request":"<id>"}}],
  "shortcuts":[{"owner":"star-citizen","key":"launcher","name":"Star Citizen","exe":"/var/mnt/<label>/VaporOS/star-citizen/installer/<file>","start_dir":"/var/mnt/<label>/VaporOS/star-citizen","compat_tool":"proton-cachyos-slr","art":""},
-              {"owner":"truckersmp","key":"ets2","name":"TruckersMP (ETS2)","exe":"/usr/bin/vos","start_dir":"/var/home/vapor/.local/share/vaporos/ext/truckersmp","args":["ext","truckersmp","mp","ets2"],"compat_tool":"","art":""}],
+              {"owner":"truckersmp","key":"ets2","name":"TruckersMP (ETS2)","exe":"/usr/bin/vos","start_dir":"/var/home/vapor/.local/share/vaporos/ext/truckersmp","args":["ext","truckersmp","mp","ets2"],"compat_tool":"","art":""},
+              {"owner":"apps","key":"aq3x7kd2mwp","name":"Heroes of Might and Magic 3","exe":"/var/mnt/<label>/VaporOS/apps/aq3x7kd2mwp/.vaporos/start","start_dir":"/var/mnt/<label>/VaporOS/apps/aq3x7kd2mwp","compat_tool":"proton-cachyos-slr","art":""}],
  "release":[{"app":227300}],
- "owners":["proton","star-citizen","truckersmp"]}
+ "owners":["apps","proton","star-citizen","truckersmp"],
+ "complete":["apps"]}
 ```
 - `set`: the boot report's `set` (`""` when it has none). prepare applies
   the file only while it names this boot's set, and otherwise changes
   nothing (vosd writes it anew and restarts Steam).
-- Only extensions this boot mounted contribute (`owners` aside), and of those only the ones
+- Only extensions this boot mounted contribute (`owners`, `complete` and
+  the apps' shortcuts aside), and of those only the ones
   `wanted` ∪ core (with their requirements, in the booted catalog) still
   wants, so one removed until the restart drops out at once: each from its
   shipped descriptor and its helper's `SteamParts` (settings from
@@ -792,6 +810,18 @@ anyway. A file that cannot be read or parsed counts as changed.
   the extension's `steam.compat_tool` when the shortcut sets `compat_tool`,
   and `art` its `art` directory in the mounted image
   (`/usr/lib/vos/ext/<owner>/<art>`) when that directory exists, else `""`.
+  After the extensions' come the apps' (owner `apps`, in the order Apps
+  added them, apps.json's, so a new app never takes an older one's
+  Moonlight name; see Apps), one per app apps.json records, from its creation on, whatever its
+  state: `{"owner":"apps","key":<its key>,"name":<its name>,"exe":"<root>/.vaporos/start","start_dir":"<root>","compat_tool":<default_compat_tool>,"art":""}`,
+  never with `args`. vosd lists only an app whose entry prepare would take
+  (key, name and paths as below). What the tile starts (an app's phase,
+  program, folder and arguments) is never in `steam.json`, so choosing
+  it restarts nothing. While `default_compat_tool` is `""` (CachyOS Proton
+  is not mounted: `vos.ext=0`, a boot without extensions, a trial that fell
+  back) no app is listed and `complete` lacks `apps`, so prepare keeps the
+  tiles and their mappings as they are (`owners` holds `apps`; step 5.3):
+  listing them with no tool would hand their forced mappings back.
 - `release`: apps a removed extension used to force: those the shipped
   descriptors of the catalog's extensions no longer wanted force, of the
   extensions `steam-owned.json` lists (once wanted or mounted on this box,
@@ -799,13 +829,20 @@ anyway. A file that cannot be read or parsed counts as changed.
   them (empty while `wanted` cannot be read). prepare hands over only the
   mappings its record owns: such a mapping stays, and VaporOS no longer
   owns it; an app whose mapping VaporOS does not own is left alone.
-- `owners`: the extensions whose shortcuts stay while this boot lists
-  none of theirs, sorted: `wanted` as it is (ids the booted catalog lacks
-  included), `wanted` ∪ core with their requirements in the booted
-  catalog, and every id this boot mounted (one removed stays until the
-  boot that no longer mounts it). `[]` when that is none; `null` only
-  while `wanted` cannot be read, and then prepare removes no shortcut
-  (step 5.3).
+- `owners`: the shortcut owners whose shortcuts stay while this boot
+  lists none of theirs, sorted: `wanted` as it is (ids the booted catalog
+  lacks included), `wanted` ∪ core with their requirements in the booted
+  catalog, every id this boot mounted (one removed stays until the boot
+  that no longer mounts it), and `apps`, always, so the apps' tiles stay
+  while `complete` lacks it (no CachyOS Proton, an apps.json that cannot be
+  read). `null` only while `wanted` cannot be read, and then prepare
+  removes no shortcut of an owner `complete` lacks (step 5.3).
+- `complete`: the shortcut owners whose shortcuts `steam.json` lists in
+  full, sorted (`[]` when none): `["apps"]` when apps.json could be read (a
+  missing file counts as empty) and `default_compat_tool` is not `""`.
+  prepare removes such an owner's shortcut that `steam.json` does not
+  list, whatever `owners` and the other entries say (step 5.3). Never an
+  extension's id: those go by `owners`.
 - `dispatcher`: true only when every VaporOS the box can boot has
   `vos ext launch`: the booted catalog has `dispatcher` 1 or more, and the
   other slot has no boot entry, or its `slots/<other>.json` is for its
@@ -847,7 +884,7 @@ anyway. A file that cannot be read or parsed counts as changed.
   and keys `^[a-z][a-z0-9-]{0,31}$`, tools, branches and branch request
   ids `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, app ids above 0 and listed once,
   paths absolute and clean without `"`, `args` as vosd writes them, `art`
-  under `/usr/lib/vos/ext/<owner>/`, `owners` ids. A `beta` that is not such an object goes
+  under `/usr/lib/vos/ext/<owner>/`, `owners` and `complete` ids. A `beta` that is not such an object goes
   alone: the rest of its app applies, and that app's branch and its record
   are left as they are. An extension an ignored entry names still counts
   as named (step 5.3).
@@ -1098,9 +1135,12 @@ vosd's `--unwrap` in *Going back*):
       A VaporOS shortcut `steam.json` does not list is removed only when
       its extension is not in `owners` and `steam.json` names it nowhere
       else (in no shortcut and no `apps[].hooks`, entries prepare ignores
-      included); never while `owners` is `null` or missing, and never on
-      a boot whose report has mode `off` (`vos.ext=0`, starting once
-      without extensions), which says nothing about what stays. Until
+      included), or when its owner is in `complete`, which overrides both
+      (and a `null` `owners`): listing any one app names `apps`, so without
+      it no app's tile would ever go; never on a boot whose report has mode
+      `off` (`vos.ext=0`, starting once without extensions), which says
+      nothing about what stays, and otherwise never while `owners` is `null`
+      or missing. Until
       then it stays as it is with its record, and its mapping is kept
       like an app's no longer asked for, so a run without it (a trial that
       fell back, a boot without extensions, an install with no target for
@@ -1198,7 +1238,7 @@ command that runs as vapor where nobody sees its output (`vos ext truckersmp
 mp` and `handoff`), write a record of each refusal to
 `$XDG_RUNTIME_DIR/vos/ext-messages/<unix nanoseconds>.json`
 (`/run/user/<uid>` without an absolute `XDG_RUNTIME_DIR`;
-`{"code":"<code>","id":"<extension id>","detail":"..."}`, a temp file
+`{"code":"<code>","id":"<extension id or apps>","key"?:"<shortcut key>","detail":"..."}`, a temp file
 renamed, `detail` on one line and cut to 300 characters before it is
 written, so any record fits the 4 KiB vosd reads; see Binary). The
 dispatcher's codes are `not-mounted` and
@@ -1219,9 +1259,13 @@ again, or check its card in Extensions." (without a shipped descriptor: "A
 game didn't start because its extension isn't active. Open Extensions in
 VaporOS to check it." and "An extension couldn't start the game. Try again,
 or check Extensions in VaporOS."), and for a helper's code the sentence its
-helper has for it. A file that is not such a record (an unknown code, one
-the extension's helper has no words for, an id that is not an extension id)
-is deleted unread.
+helper has for it. For the built-in owner `apps` the sentence is Apps' for
+its code, with the name and the drive of the app whose key is the record's
+`key`, read from apps.json (see Apps, *Launch hook*), never from the
+record; once no app has that key, any code reads as `app-removed`. A
+file that is not such a record (an unknown code, one the extension's
+helper has no words for, an id that is neither an extension id nor
+`apps`, a `key` that is not a shortcut key) is deleted unread.
 
 **Control center** (vosd, installed systems only; the `/extensions` routes in
 HTTP API). GET `/extensions` lists the booted catalog's extensions in its
@@ -2018,6 +2062,437 @@ already 1048576.
   vapor's home), and a test on hardware that umu shares Steam's `pfx`. The
   launcher's own close-to-quit setting is not seeded either.
 
+## Apps
+
+Apps are Windows games and programs a person adds themself
+(`internal/userapps`, installed systems only; the page `/system/apps`): an
+installer (`.exe` or `.msi`, multi-part GOG and Inno setups included) or a
+portable program (one `.exe`, a zip or a folder), uploaded from a browser.
+Each app gets its own Proton prefix (never shared) on the system drive or a
+game drive, and its own Steam shortcut, owned by `apps`, an owner built into
+`vos` (no extension, nothing to mount) and run with Steam's default
+compatibility tool, CachyOS Proton. The tile's first start runs the
+installer under Proton in the streamed session; VaporOS then looks at what
+got installed, and from then on the tile starts the installed program. Not
+done: native Linux programs, Steam art, a download from a URL or a copy from
+a USB stick, archives other than zip, a per-app Proton or `UMU_ID`, moving
+an app to another drive, stopping a program from VaporOS.
+
+**Record** (`/var/lib/vos/apps.json`, `config.AppsFile()`; root's, 0644, so
+the launch hook reads it as `vapor`; written by vosd only, atomically, at
+most 1 MiB, schema 1, unknown fields rejected):
+```json
+{"schema":1,
+ "retired":["apps/aq3x7kd2mwp"],
+ "leftovers":[{"disk":"/var/mnt/SATA1TB","uuid":"<fs uuid>","id":"ab2cd3ef4gh"}],
+ "apps":[{"id":"aq3x7kd2mwp","key":"aq3x7kd2mwp-1","name":"Heroes of Might and Magic 3","kind":"windows",
+          "source":"installer","disk":"/var/mnt/SATA1TB","uuid":"<fs uuid>",
+          "files":[{"path":"setup_heroes_3_(12345).exe","size":1234567},{"path":"setup_heroes_3_(12345)-1.bin","size":987654321}],
+          "installer":"setup_heroes_3_(12345).exe","state":"ready","error":"","phase":"play",
+          "target":"pfx/drive_c/GOG Games/HoMM 3 Complete/HEROES3.exe","workdir":"pfx/drive_c/GOG Games/HoMM 3 Complete","args":[],
+          "candidates":[{"target":"…","workdir":"…","args":[],"label":"Heroes of Might and Magic 3","from":"start-menu"}],
+          "used":1987654321,"created":"2026-12-03T10:00:00Z","scanned_at":"2026-12-03T10:40:00Z","installed_at":"2026-12-03T10:40:00Z"}]}
+```
+- `id`: `^a[a-z2-7]{10}$`, made from `crypto/rand` and never changed; it names
+  the app's folder and its routes, and is none that `apps`, `retired` or
+  `leftovers` already names.
+- `key`: the Steam shortcut's key (`apps/<key>`), the `id` at first. *Add to
+  Steam again* makes it `<id>-<n>` (n 1–999, the lowest that passes). Every
+  key an app gives up, and every removed app's, goes into `retired` (at most
+  4096, the oldest dropped): prepare keeps a shortcut the person deleted as
+  `deleted` for good, so a key is never used twice. Before a key is used,
+  its app id `crc32("apps/<key>") | 0x80000000` must be none that prepare's
+  record holds, none in any account's `shortcuts.vdf` (read through gamerfs)
+  and none of another app's key; otherwise n goes up.
+- `name`: trimmed, 1–60 characters and at most 128 bytes of valid UTF-8, no
+  control characters (prepare takes a shortcut name of up to 128 bytes).
+- `kind`: `windows`, the only kind.
+- `source`, `files`, `installer`: see *Files*.
+- `disk`, `uuid`: see *Places*.
+- `state`: `receiving` (files still to come), `unpacking` (a zip is being
+  extracted), `ready`, or `failed` (the unpack failed: only removing the app
+  ends it). `error`: the code of the last problem (`""` when none):
+  `bad-archive`, `no-space`, `unpack-failed`, `nothing-found`,
+  `scan-failed`; the next step that works clears it (choosing a program,
+  PUT `target`, or running the installer again clears `nothing-found` and
+  `scan-failed`).
+- `phase`: `install` while the tile's start runs the installer (an
+  installer source until an install run left something to start), `play`
+  once it starts `target` (a portable source from the start).
+- `target`: the program the tile starts in phase `play`, an `.exe` (case
+  aside) relative to the root under `pfx/drive_c/` (not under its
+  `windows/`) or `files/`, each component following *Files*, at most 40
+  deep, `""` while none is chosen; `workdir`: the folder it starts in, relative to the root
+  (`""`: the target's folder); `args`: at most 16 words, each 1–256
+  bytes, without `"`, `%` or control characters, passed to it as arguments
+  (never through Steam's launch options).
+- `candidates`: the last scan's programs, best first (at most 50, and at
+  most 64 KiB as JSON: a candidate past that is left out, see *Scan*); `used`: the bytes the root held at the last scan that counted them
+  all (the uploads' bytes before one).
+- `scanned_at`, `installed_at`: the last scan, and the last scan after an
+  install run (`""` before one); `created`: RFC 3339 UTC.
+- `leftovers`: removed apps whose root is still to be moved into the trash
+  (at most 256, the oldest dropped, its files then staying; see *Removal*).
+
+A missing file is no app. A file that cannot be read or parsed is left as it
+is: vosd lists no app, changes nothing, keeps `apps` out of `complete` (so
+prepare keeps the tiles), logs it, and the `/apps` routes answer 503.
+
+**Files.** `source` is `installer` (one or more files, among them the
+installer: `installer` names an `.exe` or `.msi`, case aside, and when the
+request leaves it out the only such file at the top), `exe` (one `.exe`),
+`zip` (one `.zip`) or `folder` (a folder's files, at least one `.exe`). At
+most 4096 files, each of a size from 0 bytes, 1 TiB in all. Their names are
+kept as they are (Inno and GOG setups find their `-1.bin` parts by their own
+names). A path is relative, slash-separated, at most 16 components deep and
+4096 bytes long; each component is 1–255 bytes of valid UTF-8 without
+control characters or any of `\ / : * ? " < > |`, is not `.` or `..`, does
+not start with a dot (the page leaves such files out; vosd uses the dot for
+its own names) and does not end in a space or a dot (Windows cannot open
+those), and a file's name does not end in `.vos-part` (case aside). No
+two paths are the same case aside (Wine looks names up without case), and
+no file's path is a folder of another's. Each component of the installer's path also matches
+`^[A-Za-z0-9 ._()+\[\]~'-]{1,128}$`: it goes onto cmd's command line, where
+`%`, `&`, `^`, `,` and `;` mean something.
+
+**Places.** `disk` is `/var`, the system drive, or `/var/mnt/<name>`, a game
+drive `config.json` adopts (`storage.libraries`, mounted there), whose
+filesystem is ext4, btrfs, xfs or f2fs (a Proton prefix needs POSIX names
+and permissions); any other value is refused. The root is
+`/var/home/vapor/.local/share/vaporos/apps/<id>` on the system drive and
+`/var/mnt/<name>/VaporOS/apps/<id>` on a game drive, and matches
+`^/[A-Za-z0-9/._-]+$` (it goes unquoted onto cmd's command line and into
+pressure-vessel's paths), so `<name>` is `[A-Za-z0-9._-]`. `uuid` is the
+game drive's filesystem UUID when the app was added (the link in
+`/dev/disk/by-uuid` that resolves to the mount's source device; a drive
+without one is refused), and `""` on the system drive. The root on a game
+drive holds the marker `.vaporos-drive` (the UUID, one line). One judgement,
+shared with Star Citizen (`internal/gamedrive`, see Extensions, Star
+Citizen, *Out of reach*), says whether an app's files can be used: a game
+drive that is not mounted exactly at its folder, with nothing mounted
+between it and the root, or that holds another filesystem than `uuid`, is
+`drive-not-connected`; on the drive that is there, a marker that is
+missing, not a regular file reached without a symlink, or that holds
+another UUID is `files-missing`, as is a root on the system drive that is
+missing or not a directory reached without a symlink (it has no marker).
+vosd makes the root through gamerfs (from vapor's home or the drive's mount
+point): the root `vapor`'s 0700, the folders above it and inside it
+`vapor`'s 0755, files `vapor`'s 0644.
+
+| In the root | What |
+| --- | --- |
+| `files/` | the uploads, at their paths; `<path>.vos-part` while one is received, and `.unpack-<random>/` while a zip is extracted |
+| `pfx/`, `version`, `tracked_files`, … | Proton's: the root is the launch's `STEAM_COMPAT_DATA_PATH`, so pressure-vessel shares all of it with the program |
+| `.vaporos/start` | zero bytes, written by vosd when the app is added: the target of the Steam shortcut, which the launch hook always replaces |
+| `.vaporos/run.bat`, `.vaporos/vaporos.reg` | the install run's batch and registry files (the launch hook writes them) |
+| `.vaporos/installing` | touched by the launch hook at each install run; its modification time starts the end-of-install watch |
+| `.vaporos-drive` | the marker, on a game drive |
+
+A removed app's root is moved to `.trash-<id>-<unix nanoseconds>` beside it,
+in the place's `apps/` folder.
+
+**Adding** (POST `/apps`). vosd checks the body (name, source, files,
+installer, a `disk` that `places` lists), then refuses (409, `reason`):
+`too-many` while 2 apps are `receiving`; `no-proton` while Steam's default
+compatibility tool is not installed (CachyOS Proton is not mounted: the app
+could get no tile); `drive` while the place is not `ok`. Then space: the
+files' bytes, plus what the other apps receiving on that drive still lack,
+plus the reserve (2 GiB on the system drive, `store.ExtReserve`; 1 GiB on a
+game drive) must fit in its free space (`statfs` `f_bavail`), else 507
+`{"code":"no-space","need","free"}` (`need` without the reserve, `free`
+beyond it, as `places` counts it). An apps.json that would pass 1 MiB is
+409 `too-many` too. It then records the app (`receiving`;
+phase `install` for an installer, else `play`) before it makes the root,
+`files/` with the uploads' folders (and each file of 0 bytes, complete
+at once), `.vaporos/start` and the marker; a
+failure there removes the app again (as *Removal*) and answers 500. From the
+record on, the app has its tile in `steam.json` (see *Steam*). An add that
+vosd's stop cut short is mended at vosd's next start: a `receiving` app
+whose root is not there, on a drive that is (*Places*), never got its 201
+and is removed (as *Removal*); one whose root lacks `.vaporos/start` or the
+marker gets them again.
+
+**Uploads** (PUT `/apps/{id}/files/{n}?offset=N`, `n` the file's index in
+`files`), in chunks of at most 16 MiB (`Content-Type:
+application/octet-stream`, else 415; a larger body 413). `offset` must be the
+bytes already received (the size of `<path>.vos-part`, or of `<path>` once
+complete), else 409 `{"received":N}`, so a page that lost its place resumes
+there; bytes past the file's size are 400. A chunk for an app whose place's
+judgement (*Places*) fails is 409 `{"reason":"drive-not-connected"}` or
+`files-missing`, so no byte lands in the empty mount point a game drive
+leaves, and one that comes while the app's folder is still being made, or
+that waited behind a finish, 409 `{"reason":"busy"}` (behind a removal,
+410). What each file received is read from the drive only after the
+place's judgement, so a drive that is not there never reads as 0 bytes
+received. A file already complete at its path is never opened again: a
+chunk for it is 409 `{"received":<its size>}`. Its body is read within 2
+minutes (else 408, and the page sends it again), so a stalled chunk never
+holds the app's upload lock. vosd writes through
+`gamerfs.OpenWriteAt` (`vapor`'s, 0644, with `gamerfs.NoMkdir()`: a folder
+that is gone is 409 `files-missing`, never made) at the offset, then checks the
+drive (`statfs`): on `ENOSPC`, or when less than the reserve is left, it
+truncates the file back to `offset` and answers 507 `{"code":"no-space"}`.
+A file whose bytes are all there is fsynced and renamed to its path
+(`gamerfs.Rename`); a `.vos-part` that holds every byte but was never
+renamed (the rename failed, or vosd stopped first) is renamed by the next
+chunk for that file or by finish. The answer is `{"received":N}`. Each chunk is web-UI
+activity (an `Authed` request), and idle shutdown counts `receiving an app`
+as busy for 3 minutes after the last one. An app that receives nothing for 7
+days (the newest modification time of its uploads, `.vos-part` or
+complete, else `created`) is removed (*Removal*); an app whose drive is not
+connected, or whose files' times cannot be read, is kept until they can.
+POST `/apps/{id}/finish`, once every file is complete at its path (else 409
+`{"reason":"incomplete"}`, or the place's `drive-not-connected` or
+`files-missing`), sets `used` to the uploads' bytes and makes an installer
+`ready` in phase `install`, scans an `.exe` or a folder (`ready`, *Scan*)
+and unpacks a zip (`unpacking`, then *Unpack*, then *Scan*).
+
+**Unpack** (`vos apps unpack`, as `vapor`, within 2 hours): Go's
+`archive/zip`, stored and deflated entries only, into
+`files/.unpack-<random>/`, which is then renamed to `files/<the zip's name
+less .zip>` (trailing spaces and dots dropped; `unpacked` when that leaves
+no name the rule of *Files* takes; a folder of that name, left by a run cut
+short, is replaced), and once everything is on the disk the zip is
+deleted. A `\` in an entry's name separates folders, as older Windows tools
+write it, and a name that is not valid UTF-8 is read as code page 437, as
+the zip format says. Entries under `__MACOSX/` and those
+with a component that starts with a dot are skipped. It refuses
+(`bad-archive`) an encrypted entry, an absolute name or one with `..`, a
+component that breaks the rule of *Files* (up to 32 components deep), two
+names that are the same case aside, a symlink, a device or any entry that
+is neither a file nor a folder, a file whose path is a folder of another
+entry, a compression method other than stored or deflated, more than
+100 000 entries, and more bytes
+written than the central directory declares or than 4 × the zip's size +
+64 GiB; more bytes than the drive's free space less the reserve is
+`no-space`. Files are written 0644 and folders 0755 (no execute bits), with
+the zip's modification times. Every entry is checked before anything is
+written. A failed unpack removes `.unpack-*` (as does the next unpack) and keeps
+the zip; the app is `failed` with that code (`unpack-failed` for any other
+failure, the time limit included). An unpack that vosd's stop cut short,
+or whose drive was not connected (before or during it: the command's
+`drive-not-connected` or `files-missing`), stays `unpacking` and runs again
+at vosd's next start or once the drive is back (when the connected drives
+change). A zip already gone from a drive that is there (after the place's
+judgement) was unpacked, and the scan follows.
+
+**Scan** (`vos apps scan`, as `vapor`, within 60 s, at most 20 000 entries
+looked at, 12 folders deep below each source, never following a symlink;
+each source is walked level by level, a folder's files before its
+subfolders, so a large data folder does not use up the entries before the
+programs beside it).
+The sources, in rank order (`from`):
+1. `start-menu`: the `.lnk` files under `pfx/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/`
+   and `pfx/drive_c/users/steamuser/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/`;
+2. `desktop`: those in `pfx/drive_c/users/steamuser/Desktop/` and `pfx/drive_c/users/Public/Desktop/`;
+3. `files`: the `.exe` files under `files/`, for a portable source only (an
+   installer's files are its setup);
+4. `program-files`: the `.exe` files under `pfx/drive_c/Program Files/` and
+   `pfx/drive_c/Program Files (x86)/`.
+
+A `.lnk` (at most 64 KiB, read by a pure-Go MS-SHLLINK reader) gives its
+target from LinkInfo's `LocalBasePath` (with `CommonPathSuffix`), else its
+`RelativePath` from the `.lnk`'s folder, and its `WorkingDir` and
+`Arguments`; Wine writes LinkInfo in the code page only, read as Windows-1252
+(the image's `LANG=en_US.UTF-8`), where a `?` (no Windows name has one)
+stands for a character the code page could not hold and matches any one
+character of the one name that fits, else nothing; `C:\` maps to `pfx/drive_c/`, `Z:\` to `/` (which must lead
+into the root), `..` is taken back by name and never above the drive's
+top, each component found as it is or else the one match case aside, and
+the paths kept are spelled as on the disk. A target that is not a
+regular `.exe` inside the root, on another drive letter, or whose arguments
+(split as Windows splits a command line) break the rule of `args`, gives
+nothing, as does a working folder that is no folder in the root (the
+program's folder then). Left out everywhere: names (case aside, of the program and of the `.lnk`) `unins*`, `uninstall*`,
+`vcredist*`, `vc_redist*`, `dxsetup*`, `dotnet*`, `ue4prereqsetup*` and
+`*crashhandler*`, anything under `pfx/drive_c/windows/`, the folders
+`Internet Explorer/`, `Windows Media Player/`, `Windows NT/` and `Steam/`
+(case aside) right below `pfx/drive_c/Program Files/` and `pfx/drive_c/Program
+Files (x86)/`, where Wine puts its stub programs and Proton its `steam.exe`,
+and the app's own installer. Each program with its arguments is listed
+once, at its best rank (a shortcut that starts it with other arguments, a
+"Safe Mode" one, is a choice of its own); within a rank, what was modified
+after `.vaporos/installing` comes first (for a shortcut the `.lnk`, since
+setups keep their programs' build times), then fewer arguments, then by the
+`.lnk`'s or the program's path.
+`label` is the `.lnk`'s name, else the program's, less its extension;
+`workdir` the `.lnk`'s working folder, else the program's folder. The scan
+also counts `used` (the blocks of every file and folder under the root, a
+file with several links once, never leaving its filesystem), left out when
+the time ran out first; when the time runs out sooner, it prints what it
+found by then. `--check REL` judges
+one program a person typed: a regular `.exe` under `pfx/drive_c/` or
+`files/` (not under `pfx/drive_c/windows/`), its path following *Files*,
+reached without a symlink (found case aside as above), as
+`{"candidate":{…,"from":"typed"}}` with its folder as `workdir`, else
+`not-a-program`. vosd keeps the candidates and `scanned_at` (and `used`
+when counted). It picks a program on its own only when that is
+unambiguous: after an install run, when exactly one `start-menu` candidate
+was modified after the run began (with none, exactly one `start-menu`
+candidate at all), and for a portable app when exactly one candidate
+exists; otherwise the card asks the person to choose (PUT `/apps/{id}`
+`target`, a candidate's or one `--check` passes). A scan with no candidate
+sets `error` `nothing-found`; scan's own failure is `scan-failed`, as is a
+result that does not fit in apps.json (it is then recorded without
+candidates, so the scan is not run again for it).
+
+**Steam.** Each app has one shortcut in `steam.json` from its record on (see
+Extensions, Steam, *Desired state*): `exe` `<root>/.vaporos/start`,
+`start_dir` the root, `compat_tool` the default compatibility tool, no art.
+Only adding, renaming and removing an app and *Add to Steam again* change
+`steam.json`, and each such change is a person's request for a Steam
+restart (see Units, *Steam restart*); what the tile starts never is, so
+choosing a program or arguments restarts nothing. While the default tool
+is not installed no app is listed and `apps` is not `complete`, so prepare
+keeps the tiles as they are. A new tile shows once Steam restarts: the card
+says "Shows in Steam once Steam restarts" while its `steam.status` is
+`pending`, and the page offers **Restart Steam** (POST
+`/apps/restart-steam`), whose dialog warns that Steam reloads and the
+picture goes dark for a moment, and says that Steam's own power menu has
+*Restart Steam* too. `steam.status` (GET `/apps`) is, from prepare's record:
+`added` with its `gameid` when prepare recorded the shortcut and did not
+mark it deleted (where accounts differ, the id VaporOS gave it, else the
+lowest account's, as Sunshine's apps.json takes it); else `deleted` when
+the record marks it deleted (the person removed the tile in Steam: *Add to
+Steam again* gives it a new key, and so a new tile); else `pending` while
+`steam.json` lists it, and `off` when it does not (no CachyOS Proton). Every
+app's tile also gets a Moonlight entry once its game id is recorded (Units,
+Sunshine's `apps.json`). POST `/apps/{id}/start` starts an app's tile in the
+stream that runs: with `added`, while a session runs, it runs `vos session
+launch steam://rungameid/<gameid>` as `vapor`.
+
+**Launch hook** (`vos ext launch --shortcut apps/<key>`, as `vapor`; the
+dispatcher runs it for the built-in owner without the boot report). It reads
+apps.json (no symlink followed, at most 1 MiB; one it cannot read is
+`hook-failed`) and finds the app whose `key` is the shortcut's, then,
+changing nothing when it refuses (the dispatcher's record carries the code
+and the key):
+1. a key `retired` holds, or none, is `app-removed`; a `receiving` app is
+   `not-ready`, an `unpacking` one `unpacking`, a `failed` one `app-failed`;
+   then the place's judgement (*Places*): `drive-not-connected` or
+   `files-missing`. The root comes from apps.json, never from the command.
+2. The command must hold an argument whose base name is `proton`, followed
+   by `waitforexitandrun` and at least one more argument, else `no-proton`
+   (the tile runs without Steam's compatibility tool). The argument it
+   replaces is the one after the verb equal to `<root>/.vaporos/start`, else
+   the last; the arguments after it stay.
+3. It sets `STEAM_COMPAT_DATA_PATH=<root>` (Proton's prefix is `<root>/pfx`)
+   and `GAMESCOPE_WSI_FORCE_BYPASS=1` (as Star Citizen's hook does) in the
+   program's environment.
+4. Phase `install`: while `.vaporos/installing` is newer than
+   `scanned_at` (the last install run has not been scanned yet, the
+   end-of-install watch's own condition) it refuses `setting-up`, so a
+   start right after an installer ends never runs it again. An installer
+   that is not a regular file reached without a symlink is `files-missing`. It writes `.vaporos/vaporos.reg` (Star Citizen's,
+   REGEDIT4, `NoTrayItemsDisplay`=1, so a program that closes to the tray
+   quits) and `.vaporos/run.bat`, CRLF, each replaced only when it differs,
+   and touches `.vaporos/installing` (made when missing; any of this failing
+   is `cant-write`). `run.bat` is fixed text, with nothing of the person's in
+   it:
+   ```
+   @echo off
+   reg import "%~dp0vaporos.reg"
+   start "" /wait %*
+   exit /b 0
+   ```
+   The argument becomes `C:\windows\system32\cmd.exe`, `/c`,
+   `Z:<root, / as \>\.vaporos\run.bat`, then for an `.msi` (case aside)
+   `C:\windows\system32\msiexec.exe`, `/i`, `Z:<root>\files\<installer, / as \>`,
+   and otherwise `Z:<root>\files\<installer, / as \>`. `Launch.Dir` is the
+   installer's folder.
+5. Phase `play`: without a `target` it refuses `choose-program`, and with a
+   target that is not a regular file reached without a symlink
+   `program-missing`. The argument becomes `<root>/<target>` (a Unix path,
+   as Star Citizen's launcher is), followed by each of `args` as an
+   argument of its own; `Launch.Dir` is `<root>/<workdir>`, or the target's
+   folder when `workdir` is `""` or no folder.
+
+The person reads its sentence (see Extensions, Steam, *Dispatcher
+messages*), with `<name>` the app's name and `<drive>` "the system drive"
+or the game drive's label (a record without a key, or an apps.json vosd
+cannot read, reads "the app" and "its drive"). The dispatcher's own
+`hook-failed` is worded by key too:
+
+| Code | Sentence |
+| --- | --- |
+| `app-removed` | "This app isn't in VaporOS any more. Its tile goes once Steam restarts." |
+| `not-ready` | "<name> is still uploading. Finish its upload in VaporOS first." |
+| `unpacking` | "VaporOS is still unpacking <name>. Start it again in a moment." |
+| `app-failed` | "<name> couldn't be set up. Check it in Apps in VaporOS." |
+| `drive-not-connected` | "<drive> isn't connected. Connect it and start <name> again." |
+| `files-missing` | "<name>'s files are missing from <drive>. Remove <name> in VaporOS and add it again." |
+| `no-proton` | "<name> needs CachyOS Proton. Check Extensions in VaporOS, and <name>'s compatibility setting in Steam." |
+| `choose-program` | "Choose what <name> starts in VaporOS, then start it again." |
+| `program-missing` | "The program <name> starts is gone. Choose another one in VaporOS." |
+| `cant-write` | "VaporOS couldn't write to <name>'s folder on <drive>. Check that it has space, then try again." |
+| `setting-up` | "VaporOS is looking at what <name> installed. Start it again in a moment." |
+| `hook-failed` | "<name> couldn't start. Try again, or check it in Apps in VaporOS." (only with a key) |
+
+**End of an install run.** While an app in phase `install` has a
+`.vaporos/installing` newer than its `scanned_at`, vosd looks every 5 s
+whether its tile runs: `gameproc.RunningApps` (see Units, *A Steam game
+runs*) holds the shortcut's app id or game id (prepare's record, else
+`crc32`). The first look, at least 10 s after the marker's time (the hook
+touches it before it starts the tile's command, reaper included), that
+finds it not running scans (*Scan*) and sets `installed_at` (and
+`scanned_at`) to the time the scan began, so a run started during the scan
+is watched too; until that scan records it, the tile's start is refused
+with `setting-up`. A scan whose result cannot be saved (a full disk) is
+tried again for that run only every 10 minutes; a program picked then moves the app to phase `play`, other
+candidates move it to `play` with the card asking for a choice (a target
+chosen before stays while it is still a candidate), and none
+leaves it in `install` with `nothing-found`, so the tile's next start runs
+the installer again. A scan that fails (`scan-failed`) moves it to `play`
+too, where the card offers to look again. The watch survives a restart of vosd (it goes by the
+files).
+
+**Removal** (DELETE `/apps/{id}`; also an upload abandoned for 7 days):
+refused (409) while its tile runs (`running`) or a job or another change of
+it runs (`busy`). In one write of apps.json the app leaves `apps`, its key
+joins `retired` and `leftovers` gains `{"disk","uuid","id"}`; `steam.json`
+follows (a person's Steam restart). Then, on the system drive or on a game
+drive that is connected with that `uuid`, the root is renamed into the
+trash (gamerfs), the leftover entry goes, and `vos apps purge` deletes the
+trash in the background as `vapor`, counting as busy `setting up an app`.
+Saves inside the prefix go with it: the remove dialog says so and shows
+`used`. A leftover whose drive is not connected stays until vosd sees that
+drive with that UUID (at start and when storage changes), and one whose
+root is gone just goes. At start and when storage changes, vosd also purges
+every `.trash-<id>-<n>` in the `apps/` folder of the system drive and of
+each game drive `places` lists as `ok` (a purge cut short), and moves into the trash
+every folder named like an id in the system drive's `apps/` folder that
+neither `apps` nor `leftovers` names.
+It never deletes a root on a game drive that apps.json does not name:
+another VaporOS may keep its apps on that drive.
+
+**Busy and jobs.** One lock guards the record, and each app has its own lock
+for a change (409 `{"reason":"busy"}` while one runs). vosd runs `vos apps`
+as `vapor` (`sysd.GamerCommand`, `sysd.AsGamer`'s `runuser` with stdout and
+stderr read apart, so the unpack's progress lines arrive as it runs) with
+the time limits above (purge within 30 minutes)
+and takes only the codes it knows from a `{"refused"}` line. Any `vapor`
+process can write into a job's pipes, so vosd keeps at most 1 MiB of a
+job's stdout (past it the job is killed and fails) and logs at most 100 of
+its stderr lines. Idle shutdown
+counts as busy `receiving an app` (above) and `setting up an app` while an
+unpack, scan or purge runs. `apps.state` (the whole GET `/apps` document) is
+published whenever it changes, at most every 250 ms, and while uploads run
+their `received` at most once a second.
+
+**Going back.** A VaporOS without Apps (one built with extensions) writes a
+`steam.json` without the apps' tiles and without `complete`, and `apps` is in
+none of its `owners`, so its first prepare removes the tiles (their mappings
+and records go too, the `deleted` marks stay), and its dispatcher refuses a
+tile still in Steam as `not-mounted`. The files stay. Back on a VaporOS with
+Apps the tiles come back under the same keys and app ids, without what the
+person set on them in Steam (collections, art). An image built before
+extensions keeps the tiles (*Going back* takes the dispatcher out of them),
+which then start nothing. A later VaporOS's apps.json that this one cannot
+read changes nothing (above). vosd cannot tell whether the other slot has
+Apps without reading it, so the control center's Go back dialog says, while
+any app exists, that the apps leave Steam on a version from before Apps
+until the next update, and that their files stay.
+
 ## HTTP API (`vosd`, port 80, prefix `/api/v1`, JSON)
 
 **Middleware, in order:**
@@ -2053,6 +2528,9 @@ already 1048576.
 | `power.idle` | `{idle_seconds,shutdown_in,busy}` (as in GET `/power`; `busy` is null while idle; sent every 15 s while idle and whenever the busy reason changes) |
 | `system.message` | `{level,text,welcome?}` (`level`: `info`, `warning` or `error`; `welcome` false: for the control center alone, the welcome screen does not show it) |
 | `extensions.state` | the whole document (as in GET `/extensions`), sent whenever it changes, at most every 250 ms (see Extensions, Control center) |
+| `apps.state` | the whole document (as in GET `/apps`), sent whenever it changes, at most every 250 ms, and an upload's `received` at most once a second (see Apps) |
+| `steam.restarting` | `{until}` (RFC 3339): a person's Restart Steam during a session takes gamescope down on purpose until then at most (see Units, *Steam restart*) |
+| `steam.restarted` | `{}`: that restart's attempt is over |
 
 | Method + path | Access | Request → Response |
 | --- | --- | --- |
@@ -2102,13 +2580,23 @@ already 1048576.
 | POST `/extensions/{id}/retry` | Authed | → the GET `/extensions` document ("Try again": forgets the failed set, sets the extension up again). 404 for an unknown id |
 | POST `/extensions/skip-once` | Authed | → `{}`: the next boot mounts no extension (a change waiting for a restart then applies at the restart after it, see `restart`) |
 | DELETE `/extensions/skip-once` | Authed | → `{}`: the next boot mounts the extensions again (takes POST's flag back) |
+| GET `/apps` | Authed | installed system only (404 on the installer, as every `/apps` route). `{"apps":[{"id","key","name","kind":"windows","source":"installer\|exe\|zip\|folder","disk","drive":{"label","connected":bool},"state":"receiving\|unpacking\|ready\|failed","phase":"install\|play","error","files":[{"path","size","received"}],"bytes","received","installer","target","workdir","args":["…"],"candidates":[{"target","workdir","args","label","from":"start-menu\|desktop\|files\|program-files\|typed"}],"used","steam":{"status":"pending\|added\|deleted\|off","gameid"?},"running":bool,"job":null\|{"kind":"unpack\|scan","bytes"?,"total"?}}],"proton":bool,"streaming":bool,"limits":{"chunk":16777216,"files":4096,"receiving":2},"places":[{"disk","label","free","ok":bool,"reason"?:"drive-not-connected\|wrong-filesystem\|unknown-drive"}],"local":bool}` (every list a list, never null; apps in `created` order; `drive.label` and a place's `label` are `""` for the system drive; `connected`: the place's judgement (see Apps, *Places*); `bytes` and `received`: of all its files; `steam`: see Apps, *Steam*, `gameid` as a decimal string; `running`: its tile runs (`gameproc.RunningApps`), looked at when the document is made; `job`: an unpack (with its progress) or a scan running; `proton`: Steam's default compatibility tool is installed (vosd's `steam.json` names one); `streaming`: a session runs; `places`: the system drive, then each adopted game drive, `free` the bytes beyond the reserve, rounded down to 256 MiB so the document does not follow every write; `local`: this request comes from the local network (`api.LocalSource`), where apps may be added, GET's alone: `apps.state` leaves it out). 503 while apps.json cannot be read |
+| POST `/apps` | Authed | `{"name","source","disk","files":[{"path","size"}],"installer"?}` → 201 the app, as GET lists it (see Apps, *Adding*). 400 for a name, source, path, size, installer or disk that breaks the rules; 403 from a source that is not loopback, private, link-local or ULA (also while `web.allow_public` is on; `api.LocalSource`); 409 `{"reason":"too-many\|no-proton\|drive"}`; 507 `{"code":"no-space","need","free"}` |
+| PUT `/apps/{id}/files/{n}` | Authed | query `offset=N`; `application/octet-stream`, at most 16 MiB → `{"received"}` (see Apps, *Uploads*). 400 for bytes past the file's size; 403 as POST `/apps`; 404 for an unknown app or `n`; 409 `{"received"}` when `offset` is not what was received, `{"reason":"drive-not-connected\|files-missing\|busy"}` (see Apps, *Uploads*); 410 for an app that was removed (`retired` holds `apps/<id>`); 408 when its body took more than 2 minutes; 413, 415; 507 `{"code":"no-space"}` |
+| POST `/apps/{id}/finish` | Authed | → the app: unpacks a zip, scans a portable app, makes an installer ready (see Apps, *Uploads*); an app no longer `receiving` is answered as it is. 404; 409 `{"reason":"incomplete\|busy\|drive-not-connected\|files-missing"}` |
+| PUT `/apps/{id}` | Authed | `{"name"?,"target"?,"workdir"?,"args"?,"phase"?}` → the app. `target`: a candidate's of the last scan, or one `vos apps scan --check` passes (a `target` without `workdir` takes the candidate's, or its folder); `phase` `install` only with an installer. Only a new `name` changes `steam.json`. 400 for a value that breaks the rules of Apps, *Record*, or a target that is no program; 404; 409 `{"reason":"busy\|not-ready"}` (`target`, `workdir` or `args` for an app that is not `ready`) |
+| POST `/apps/{id}/scan` | Authed | → the app, once the scan ran (see Apps, *Scan*). 404; 409 `{"reason":"not-ready\|running\|busy"}` (not `ready`; its tile runs; a job or change runs) |
+| POST `/apps/{id}/start` | Authed | → `{"started":true}`: while a session runs and `steam.status` is `added`, runs `vos session launch steam://rungameid/<gameid>` as `vapor` in the background (which waits for Steam, see Binary), answering at once. 404; 409 `{"reason":"not-streaming\|not-in-steam-yet\|game-running"}` (no session; `steam.status` other than `added`; a Steam game runs) |
+| POST `/apps/{id}/readd` | Authed | → the app, with a new key ("Add to Steam again", see Apps, *Record*); a person's Steam restart follows. 404; 409 `{"reason":"not-deleted\|busy"}` unless `steam.status` is `deleted` |
+| DELETE `/apps/{id}` | Authed | → `{}`: removes the app and deletes its folder, saves included (see Apps, *Removal*). 404; 409 `{"reason":"running\|busy"}` |
+| POST `/apps/restart-steam` | Authed | → `{"restarting":bool}`: a person's Steam restart *now* (see Units, *Steam restart*), also during a session; `restarting` false when Steam is not running (its next start applies what changed). 409 `{"reason":"game-running"}` while a Steam game, an app's included, runs |
 | GET `/install/probe` | Setup | query `?source=&channel=` (optional); returns `"source","channel","version","min_size","source_error"` plus `{"disks":[{"path","model","size","transport","removable","is_live","has_vaporos","hostname"?,"steam_libraries":[{"uuid","label","path"}]}],"ips":[…],"timezone":"Europe/Brussels","gpu":{…}}`; `hostname` is the name the VaporOS install on that disk answers to (`<hostname>.local`, the one a repair keeps), read from `etc/upper/hostname` on its vos_data (mounted read-only without journal replay, never while an install runs); omitted when unknown |
 | POST `/install` | Setup | `{"disk","mode":"erase\|repair","hostname","password","timezone","libraries":["uuid"],"source":"","channel":""}` → 202 `{"job":"id"}`; empty source means the live medium; `oci://` sources take `channel` (default: the live image's channel, then `main`); in repair, an empty hostname or timezone keeps the installed one; `hostname` (lower-cased first) follows PUT `/system/hostname`'s rule, so `localhost` is a 400 |
 | GET `/install/status` | Setup | `{"state":"idle\|running\|done\|failed","step","percent","message","error"}`; `step` is one of `probe`, `partition`, `write`, `verify`, `bootloader`, `configure`, `done` (empty while `idle`) |
 | POST `/install/reboot` | Setup | → `{}` |
 | GET `/welcome` | Local | the welcome.json content without the setup code (`code` empty, `qr` cut before `setup?`) |
 
-**Pages** (server-rendered shells plus JS modules that call the API): `/` home, `/devices`, `/screen`, `/system` with `/system/updates`, `/system/power`, `/system/storage`, `/system/extensions`, `/system/settings`, `/system/logs` and `/system/about`, plus `/login` and `/setup` (the first-run password, or the installer wizard on the ISO). The old paths `/pair`, `/streaming`, `/display`, `/storage`, `/updates`, `/power` and `/advanced` answer 303 to their new pages (`/pair` goes to `/devices#pair`) and keep the query. On the ISO, every page answers 303 to `/setup`. There are no external assets (no CDN): everything is embedded. The installer's `/setup` adds `connect-src 'self' http://*.local`. `/login`'s `?next=` returns to a path on vosd's own origin, or to an extension's web UI: an `http` URL with the sign-in page's own host name, no user info and another explicit port of 1024 or more.
+**Pages** (server-rendered shells plus JS modules that call the API): `/` home, `/devices`, `/screen`, `/system` with `/system/updates`, `/system/power`, `/system/storage`, `/system/extensions`, `/system/apps`, `/system/settings`, `/system/logs` and `/system/about`, plus `/login` and `/setup` (the first-run password, or the installer wizard on the ISO). The old paths `/pair`, `/streaming`, `/display`, `/storage`, `/updates`, `/power` and `/advanced` answer 303 to their new pages (`/pair` goes to `/devices#pair`) and keep the query. On the ISO, every page answers 303 to `/setup`. There are no external assets (no CDN): everything is embedded. The installer's `/setup` adds `connect-src 'self' http://*.local`. `/login`'s `?next=` returns to a path on vosd's own origin, or to an extension's web UI: an `http` URL with the sign-in page's own host name, no user info and another explicit port of 1024 or more.
 
 **Extension web UIs** (installed systems only; a second listener per port, `internal/extensions`): for each `network.ports` entry with mode `proxied` (never one whose port or upstream port is reserved, 47990 or 31911, see Firewall) of an extension this boot mounted that `wanted` ∪ core (with their requirements) still wants, vosd listens on `:<port>` (every address) while each of its `services` that is not a template is active. It looks every 5 s and whenever the ports file is written; a unit that is activating or reloading keeps a port already served, and a port that cannot be bound is logged and tried again, never stopping vosd. Each request passes, in order:
 1. the source IP is loopback, private, link-local or ULA, whatever `web.allow_public` says (else 403);
@@ -2229,9 +2717,9 @@ vosd starts, stops and restarts user units through `-M vapor@`, which opens a PA
   - *Steam's debugger* (see Units) is reachable by root only (see Firewall), and vosd trusts nothing on it. Before it talks to the port, the LISTEN socket of 127.0.0.1:31911 in `/proc/net/tcp` must belong (its inode among a process's `/proc/<pid>/fd`) to a process of uid 1000 whose `comm` is `steamwebhelper` (cached by inode). vosd asks `GET http://127.0.0.1:31911/json/list` (2 s) for the target titled `SharedJSContext` (or `Steam Shared Context presented by Valve™`) whose URL starts with `https://steamloopback.host/`, and for the views whose titles start `QuickAccess_` or `MainMenu_`; it opens `ws://127.0.0.1:31911/devtools/page/<id>` itself (an `id` of `^[A-Za-z0-9-]{1,64}$`, whatever host Steam names), sends no `Origin`, follows no redirect, reads at most 1 MiB per answer or message, and decodes every value typed and clamped. It sends only `Runtime.evaluate` (never `Runtime.enable` or `Console.enable`) of fixed expressions that never wait, with numbers put in as JSON: a read of `window.settingsStore.settings` (`strDisplayName`, `bDisplayIsUsingAutoScale`, `flCurrentDisplayScaleFactor`, `flAutoDisplayScaleFactor`, `flMinDisplayScaleFactor`, `flMaxDisplayScaleFactor`); a set, `SteamClient.Window.SetGamepadUIAutoDisplayScale(false)` then `SetGamepadUIManualDisplayScaleFactor(s)` with s clamped to Steam's bounds; the automatic scale, `SetGamepadUIAutoDisplayScale(true)`; a view's `devicePixelRatio` and `innerHeight`; and, for *Steam's sleep*, a read of `window.SuspendResumeStore` (whether it is there, `suspending`, `GetSuspendResumeState()`, whether `InitiateResume` is a function), whether `SteamClient.Settings.SetSetting` is a function and `window.settingsStore.clientSettings` (`system_idle_suspend_ac_sec`, `system_idle_suspend_battery_sec`), each value only when it has the right type (a number finite, a count whole and within int32) and none of it ever throwing; `SteamClient.Settings.SetSetting("oNwLAA==")` then `SetSetting("mNwLAA==")`, never waiting for what they return; and `InitiateResume()`, called only while `suspending` is true. A missing `SuspendResumeStore` or `SetSetting` never makes scaling `unsupported`. A set or the automatic scale records its generation in `window.__vosScale` and does nothing once a newer one is there. vosd's generations start from the time in milliseconds when vosd starts; when Steam holds a newer one (a clock that went back across a restart of vosd), vosd's continue above it, unless it is 2^52 or more: that marker is not VaporOS's, so vosd's generations stay as they are, `steam_ui` is `no-debugger`, and nothing is set or handed back until Steam has lost it (a restart of Steam). Steam is ready once those settings exist, `bDisplayIsUsingAutoScale` is defined, the display name is set and does not start with `xwayland`, and both setters are functions. When Steam (its process holding `steam.pipe`) has been up for over 3 minutes (since vosd first saw that process) and its debugger failed the first read of 6 rounds in a row (the reads back after a set, moments later, do not count), vosd asks for a Steam restart (`RestartSteam`, "Steam's debugger is gone", which restarts only idle and without a monitor, see *Steam restart*) once per Steam process, and logs who owns the port when that is not `steamwebhelper`.
   - *`steam_ui`* (GET `/display`): `ok` (vosd reaches Steam, which holds vosd's scale, or its own for a `steam_auto` screen), `idle` (no session, or gamescope is down), `starting`, `resumed` (the stream was resumed without a `begin`: vosd holds nothing until the next one), `no-debugger` (also while Steam holds a marker that is not VaporOS's), `unsupported` (the setters are missing) or `off` (`display.ui_scaling` false). `off` goes before `idle`, `idle` before `resumed`, and `resumed` before what the last call to Steam gave.
   - *Limits:* games whose HUD scales with the resolution keep their own UI scale settings; Proton and Wine DPI are left alone; Steam's on-screen keyboard and virtual menus keep the Steam Deck's pixel size (Steam zooms them by 1.5/s); a game already running keeps the DPI it started with; a device that resumes another device's stream keeps that device's Steam scale; rolling back to an older VaporOS leaves Steam on the last manual value until someone changes it; rotating private MAC addresses split one device into several screens; devices behind a router that NATs them are told apart only by their names, and the first of them to pair from a browser there, before two names were seen at that address, can still be named after that browser (type a name when pairing remotely); and it still needs checking on real hardware (the dev VM has no GPU, so Steam never runs there).
-- **A Steam game runs** (here and for idle shutdown: one probe, `internal/gameproc`) while a process of `vapor` (the real uid in `/proc/<pid>/status`) is Steam's reaper for an app (`argv[0]`'s base name exactly `reaper`, `argv[1]` `SteamLaunch`, and a non-zero decimal `AppId=`, up to 64 bits, before `--`; gamescope's `gamescopereaper` is not one), or has `SteamAppId` > 0 in its environment, or while `vapor`'s manager has `vos-ext-handoff.service` loaded (`/run/user/1000/systemd/transient/vos-ext-handoff.service` is a regular file, opened through gamerfs: a symlink in any component counts as no unit).
+- **A Steam game runs** (here and for idle shutdown: one probe, `internal/gameproc`) while a process of `vapor` (the real uid in `/proc/<pid>/status`) is Steam's reaper for an app (`argv[0]`'s base name exactly `reaper`, `argv[1]` `SteamLaunch`, and a non-zero decimal `AppId=`, up to 64 bits, before `--`; gamescope's `gamescopereaper` is not one), or has `SteamAppId` > 0 in its environment, or while `vapor`'s manager has `vos-ext-handoff.service` loaded (`/run/user/1000/systemd/transient/vos-ext-handoff.service` is a regular file, opened through gamerfs: a symlink in any component counts as no unit). An app's tile is a Steam game here too. `gameproc.RunningApps` lists the `AppId=` values of the reapers that run now (each once, as read: an app id, or a shortcut's game id), which Apps matches against each app's shortcut (see Apps, *End of an install run*).
 - **Held** (`display.Manager.HoldUnits`): while vosd takes Steam down before a restart or power off of its own (see Extensions, Steam, *Going back*), the policy, sessions (a `begin` waits within its time limit) and Steam restarts start and stop no unit.
-- **Steam restart** (`display.Manager.RestartSteam`): when what `vos steam prepare` applies changes under a running Steam (see Extensions, Steam), vosd restarts Steam, only in the gaming state on a box without a monitor (with one, the welcome screen replaces gamescope at the next idle moment, and its next start applies the change), with no session and nothing busy (a game, a download, a Sunshine client), only while `vos-gamescope.service` is active (while it is activating, its prepare step perhaps reading the old file, or deactivating, it looks again later; inactive or failed, its next start runs prepare, so nothing is restarted, though a `dispatcher` that turned false has vosd run prepare once the unit is down, see Extensions, Steam), and only when the display policy is not switching (it never waits for it); not at all when gamescope's unit last started (its start job, `InactiveExitTimestamp`) after the change. With a process holding `~/.steam/steam.pipe` it runs `steam -shutdown` as `vapor` with that process's `DISPLAY`, `WAYLAND_DISPLAY`, `GAMESCOPE_WAYLAND_DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS`, for at most 10 s and without holding the display policy: a session that begins meanwhile waits, within its own time limit, until the restart is over and then switches the mode of the gamescope that came back. Steam counts as restarted once that holder's pid or the unit's `ExecMainStartTimestamp` changes (gamescope exits with Steam and `Restart=always` starts both again); after 30 s, without a holder, or when `steam -shutdown` fails or runs out of time, it restarts `vos-gamescope.service` (when the display policy is not switching and the rules above still allow it). Requests made before the restart are one restart; vosd's own come at most once every 10 minutes, one a person asks for whenever the box is quiet. vosd's first gamescope start waits up to 5 s for `/var/lib/vos/ext/steam.json` to name the boot report's set, so prepare sees this boot's extensions.
+- **Steam restart** (`display.Manager.RestartSteam`): when what `vos steam prepare` applies changes under a running Steam (see Extensions, Steam), vosd restarts Steam, only in the gaming state on a box without a monitor (with one, the welcome screen replaces gamescope at the next idle moment, and its next start applies the change), with no session and nothing busy (a game, a download, a Sunshine client), only while `vos-gamescope.service` is active (while it is activating, its prepare step perhaps reading the old file, or deactivating, it looks again later; inactive or failed, its next start runs prepare, so nothing is restarted, though a `dispatcher` that turned false has vosd run prepare once the unit is down, see Extensions, Steam), and only when the display policy is not switching (it never waits for it); not at all when gamescope's unit last started (its start job, `InactiveExitTimestamp`) after the change. With a process holding `~/.steam/steam.pipe` it runs `steam -shutdown` as `vapor` with that process's `DISPLAY`, `WAYLAND_DISPLAY`, `GAMESCOPE_WAYLAND_DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS`, for at most 10 s and without holding the display policy: a session that begins meanwhile waits, within its own time limit, until the restart is over and then switches the mode of the gamescope that came back. Steam counts as restarted once that holder's pid or the unit's `ExecMainStartTimestamp` changes (gamescope exits with Steam and `Restart=always` starts both again); after 30 s, without a holder, or when `steam -shutdown` fails or runs out of time, it restarts `vos-gamescope.service` (when the display policy is not switching and the rules above still allow it). Requests made before the restart are one restart; vosd's own come at most once every 10 minutes, a person's (a change made in Apps: adding, renaming or removing an app, *Add to Steam again*) whenever the box is quiet. **Restart Steam** in Apps (POST `/apps/restart-steam`, `display.Manager.RestartSteamNow`) is a person's request *now*, the only one that acts during a session, since the person who presses it usually streams: refused (409 `game-running`) while a Steam game runs (an app's tile included), it otherwise acts as soon as `vos-gamescope.service` is active and no Steam game runs, in the gaming or the streaming state, on a box with a monitor too, whatever a download or a Sunshine client says, and with the other rules above (the policy not switching, no restart already running). A game that starts first holds it back and turns it into an ordinary person's request, which waits for no session and nothing busy, so it never fires in the middle of a later session (the press itself was refused while a game ran). Its dialog warns that Steam reloads and the picture goes dark for a moment; during a session vosd publishes `steam.restarting` `{"until"}` before it shuts Steam down (until: the shutdown's 10 s, Steam's 30 s and `begin`'s 75 s from then), so vosd's Sunshine freeze watchdog (repeated "Couldn't get drm fb", which ends the app and restarts Sunshine) takes the capture's missing picture for no frozen stream until then (at most 3 minutes) or until `steam.restarted`, which vosd publishes once the attempt is over; it then applies the session's mode and HDR to the gamescope that came back, as `begin` does, and the scaler sets the screen's scale again. Plane errors that go on after that window are a frozen stream as before. With gamescope down (the welcome screen) there is nothing to restart: its next start runs prepare. vosd's first gamescope start waits up to 5 s for `/var/lib/vos/ext/steam.json` to name the boot report's set, so prepare sees this boot's extensions.
 - **Steam's sleep** (`internal/display`, `steampower.go`, run by the scaler): Steam's own idle sleep and its Sleep entries (the power menu, the power button's chord) can never suspend VaporOS. Steam asks logind to (`login1.Manager.Suspend` as `vapor`), and logind refuses: no polkit rule grants it, since VaporOS never suspends. No resume ever follows, so Steam's interface stays black in its suspend screen until Steam restarts. So vosd, over Steam's debugger (see *Scaling*, *Steam's debugger*):
   1. keeps Steam's client settings `system_idle_suspend_ac_sec` and `system_idle_suspend_battery_sec` at 0 ("Never"): whenever a read shows either is not 0, or once per Steam process when Steam does not show one of them, it sets both through `SteamClient.Settings.SetSetting`, as Steam's own setting does, with the fixed messages `oNwLAA==` (a `CMsgClientSettings` with field 24004, varint 0) and `mNwLAA==` (field 24003, varint 0), at most once a minute per Steam process, and logs the old values once per process. VaporOS's idle shutdown (GET `/power`) is the one idle policy. Steam keeps neither setting in its files while it is at its default (3600 s on AC), so `vos steam prepare` cannot set it, and vosd never edits Steam's files for it.
   2. wakes an interface stuck asleep: when `window.SuspendResumeStore.suspending` is true on reads at least 5 s apart and its `GetSuspendResumeState()` is 0 or 1 (Invalid or Complete: Steam's preparation for the suspend is over; 2 to 5 mean its cloud sync or a game still holds it), or it has stayed true for 2 minutes whatever the state, vosd calls `InitiateResume()` once for that episode (until a read shows Steam awake again) and logs it.
@@ -2255,7 +2743,7 @@ Sunshine renders from `/usr/share/vos/sunshine.conf.tmpl` into `~vapor/.config/s
 - `vk_quality = balanced`, `vk_tune = 2` (low latency), fixed: Vulkan's quality level halves the frame rate of 4K AV1 and HEVC on RDNA 4 for no visible gain
 - `global_prep_cmd = [{"do":"/usr/bin/vos session begin","undo":"/usr/bin/vos session end","elevated":false}]`. Sunshine runs prep commands on launch only, so a resumed stream keeps the mode, HDR and interface size it was launched with; vosd publishes a `system.message` that says so when it sees a resume (a client connects with no `session.begin` since the last one left), and the Sunshine service tells the display manager (see Display policy, *Scaling*).
 
-`~vapor/.config/sunshine/apps.json`: `"Steam"` (no command), then per installed game `{"name","detached":["/usr/bin/vos session launch steam://rungameid/<id>"]}`, then the apps of the extensions mounted and still wanted (as steam.json has them, see Extensions, Steam): per shortcut whose game id `vos steam prepare` recorded and did not mark deleted (its record, read through gamerfs; where accounts differ, the id VaporOS gave the shortcut, else the lowest account's) `{"name":<the shortcut's name>,"detached":["/usr/bin/vos session launch steam://rungameid/<game id>"]}` with the game id as an unsigned 64-bit decimal (unless its extension's helper adds an entry of the same name, case aside, which stands for it), then the entries their helpers add (`SteamParts.SunshineApps`, such as TruckersMP's multiplayer start), never `cmd`. Names stay unique (a game's gains ` (<id>)`, an extension's ` (2)`, ` (3)`, …), and `$` is written `$$` in names and in the extensions' commands.
+`~vapor/.config/sunshine/apps.json`: `"Steam"` (no command), then per installed game `{"name","detached":["/usr/bin/vos session launch steam://rungameid/<id>"]}`, then the apps of the extensions mounted and still wanted and the apps of Apps (as steam.json has them, see Extensions, Steam, and Apps): per shortcut whose game id `vos steam prepare` recorded and did not mark deleted (its record, read through gamerfs; where accounts differ, the id VaporOS gave the shortcut, else the lowest account's) `{"name":<the shortcut's name>,"detached":["/usr/bin/vos session launch steam://rungameid/<game id>"]}` with the game id as an unsigned 64-bit decimal (unless its extension's helper adds an entry of the same name, case aside, which stands for it), then the entries their helpers add (`SteamParts.SunshineApps`, such as TruckersMP's multiplayer start), never `cmd`. Names stay unique (a game's gains ` (<id>)`, an extension's ` (2)`, ` (3)`, …), and `$` is written `$$` in names and in the extensions' commands.
 
 **Firewall** (nftables, input policy drop):
 - accept lo, established and related (invalid dropped), ICMP/ICMPv6, udp 5353, udp 67-68, udp 546 from fe80::/10 (DHCPv6 replies);

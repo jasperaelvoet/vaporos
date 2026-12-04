@@ -33,6 +33,7 @@ import (
 	"github.com/jasperaelvoet/vaporos/internal/sunshine"
 	"github.com/jasperaelvoet/vaporos/internal/system"
 	"github.com/jasperaelvoet/vaporos/internal/update"
+	"github.com/jasperaelvoet/vaporos/internal/userapps"
 )
 
 // The contract tests keep the dev server's fake from drifting away from
@@ -118,12 +119,13 @@ var fakeTypes = map[string]func() any{
 	"install-probe":  func() any { return new(install.ProbeResult) },
 	"install-status": func() any { return new(install.Status) },
 	"extensions":     func() any { return new(extensions.Document) },
+	"apps":           func() any { return new(userapps.Document) },
 }
 
 // eventTopics are the topics vosd publishes (grep Publish in internal/).
 var eventTopics = []string{"update.progress", "update.state", "install.progress", "session.begin", "session.end",
 	"pairing.pending", "pairing.state", "sunshine.state", "display.changed", "power.idle", "system.message",
-	"extensions.state"}
+	"extensions.state", "apps.state", "steam.restarting", "steam.restarted"}
 
 func testFixtures(t *testing.T) *fixtureSet {
 	t.Helper()
@@ -135,9 +137,10 @@ func testFixtures(t *testing.T) *fixtureSet {
 }
 
 // appendixB is every preset of MASTER-PLAN Appendix B and every script,
-// plus rollback-forward (a newer next_boot with nothing staged) and the
+// plus rollback-forward (a newer next_boot with nothing staged), the
 // extensions' (an image downloading, a change waiting for a restart, and
-// extensions that need attention).
+// extensions that need attention) and Apps' (none yet, an upload and an
+// unpack, an installer running in the stream, and apps that need a choice).
 var appendixB = map[string][]string{
 	"presets": {"idle", "headless", "streaming", "pairing-1", "pairing-2", "keep-awake", "busy-web", "idle-countdown",
 		"no-wol", "empty", "ssh-on", "signed-out", "first-run",
@@ -147,7 +150,8 @@ var appendixB = map[string][]string{
 		"disk-low", "storage-missing", "storage-pending", "logs-empty", "logs-error",
 		"installer-code", "installer-waived", "installer-one-disk", "installer-no-disk",
 		"installer-source-error", "installer-two-vaporos", "installer-failed",
-		"extensions-installing", "extensions-restart", "extensions-attention"},
+		"extensions-installing", "extensions-restart", "extensions-attention",
+		"apps-empty", "apps-uploading", "apps-installing", "apps-pick"},
 	"scripts": {"stream", "stream-end", "pair", "update", "power-off", "wake", "reset"},
 }
 
@@ -769,7 +773,7 @@ type realRoute struct {
 func realRoutes(t *testing.T) []realRoute {
 	t.Helper()
 	var out []realRoute
-	for _, pkg := range []string{"system", "display", "update", "sunshine", "storage", "power", "install", "daemon", "extensions"} {
+	for _, pkg := range []string{"system", "display", "update", "sunshine", "storage", "power", "install", "daemon", "extensions", "userapps"} {
 		dir := filepath.Join("..", pkg)
 		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
 		fset := token.NewFileSet()
@@ -841,7 +845,7 @@ func TestFakeRoutesComplete(t *testing.T) {
 		switch r.Pkg {
 		case "install":
 			modes = []bool{true}
-		case "update", "sunshine", "storage", "power", "daemon", "extensions": // daemon: GET /status
+		case "update", "sunshine", "storage", "power", "daemon", "extensions", "userapps": // daemon: GET /status
 			modes = []bool{false}
 		}
 		for _, m := range modes {
@@ -973,6 +977,23 @@ var parityOS = []parityCase{
 	{"POST", "/extensions/nope/actions/copy-profiles", `{}`},
 	{"POST", "/extensions/nope/actions/copy-profiles", `{"args":[1]}`},
 	{"POST", "/extensions/nope/retry", ``},
+	{"POST", "/apps", `{"name":"","source":"exe","disk":"/var","files":[{"path":"game.exe","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"exe","disk":"/var","files":[{"path":"../game.exe","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"exe","disk":"/var","files":[{"path":"a.exe","size":1},{"path":"b.exe","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"zip","disk":"/var","files":[{"path":"game.exe","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"installer","disk":"/var","files":[{"path":"a.exe","size":1},{"path":"b.exe","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"installer","disk":"/var","files":[{"path":"set%up.exe","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"folder","disk":"/var","files":[{"path":"G/readme.txt","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"folder","disk":"/var","files":[{"path":"G/a.exe","size":1},{"path":"g/A.exe","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"linux","disk":"/var","files":[{"path":"game.exe","size":1}]}`},
+	{"POST", "/apps", `{"name":"Game","source":"exe","disk":"/var/mnt/Nope","files":[{"path":"game.exe","size":1}]}`},
+	{"POST", "/apps", `{"name":`},
+	{"PUT", "/apps/anope2aaaaa", `{"name":"x"}`},
+	{"PUT", "/apps/anope2aaaaa/files/0?offset=0", ``},
+	{"POST", "/apps/anope2aaaaa/finish", ``},
+	{"POST", "/apps/anope2aaaaa/scan", ``},
+	{"POST", "/apps/anope2aaaaa/readd", ``},
+	{"DELETE", "/apps/anope2aaaaa", ``},
 }
 
 var parityInstaller = []parityCase{
@@ -1013,6 +1034,7 @@ func TestValidationParity(t *testing.T) {
 	storage.NewService(cfg).Routes(realOS)
 	power.NewService(cfg).Routes(realOS)
 	extensions.NewService(cfg).Routes(realOS)
+	userapps.NewService(cfg).Routes(realOS)
 	realISO := api.New(api.Options{Installer: true})
 	realISO.SetSetupCode(devSetupCode)
 	install.NewService(cfg).Routes(realISO)

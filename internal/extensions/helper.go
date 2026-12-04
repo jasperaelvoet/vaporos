@@ -111,6 +111,9 @@ type Launch struct {
 	Shortcut string   // "<id>/<key>", or ""
 	Argv     []string // what will be exec'd; a hook may rewrite it
 	Env      []string // its environment; a hook may add to it
+	// Dir is the folder the command starts in: an absolute, clean path a
+	// hook names (any other fails the launch), or "" for the dispatcher's.
+	Dir string
 }
 
 // ErrNoAction is what Action returns for a name the extension does not have.

@@ -1,0 +1,185 @@
+{{- /*
+  System › Apps (docs/CONTRACTS.md "Apps"): Windows games and programs a
+  person uploads. One card per app from GET /apps, moved along by the
+  apps.state event. A card's name is set in the cut of how far the app is
+  (cold while it is set up, warm once it plays), over the steps it goes
+  through. Uploads run from this tab in 16 MiB chunks and resume from what
+  the box has. Restart Steam shows new tiles. The add sheet, the program
+  sheet and rename are lazy modules (apps-add.js, apps-edit.js).
+  pages/apps.js fills it; styles/pages/apps.css is its look.
+*/ -}}
+{{define "content"}}
+<div class="apps">
+  <div class="apps-tools" id="apps-tools" hidden>
+    <p class="apps-steam-note" id="apps-steam-note" hidden></p>
+    <div class="apps-tools-keys">
+      <button class="btn ghost apps-steam" id="apps-steam" type="button" aria-describedby="apps-steam-hint">{{icon "restart"}}Restart Steam</button>
+      <button class="btn primary" id="apps-add" type="button" disabled>{{icon "plus"}}Add an app</button>
+    </div>
+    <p class="sr-only" id="apps-steam-hint">New tiles show in Steam after it restarts.</p>
+  </div>
+  <p class="apps-off" id="apps-off" hidden>Adding apps needs CachyOS Proton, which isn't ready. <a href="{{.Base}}/system/extensions">Check Extensions</a>.</p>
+  <p class="apps-off" id="apps-remote" hidden>Apps can only be added from your home network.</p>
+
+  <ul class="apps-list" id="apps-list" data-region="apps-list" aria-busy="true" aria-label="Apps" role="list">
+    <li class="apps-card" aria-hidden="true"><span class="skel skel-line skel-short"></span><span class="skel skel-line"></span><span class="skel skel-line"></span></li>
+    <li class="apps-card" aria-hidden="true"><span class="skel skel-line skel-short"></span><span class="skel skel-line"></span><span class="skel skel-line"></span></li>
+  </ul>
+  <div class="region-error" id="apps-error" role="alert" hidden><p class="region-error-text" id="apps-error-text"></p><button class="btn small" id="apps-retry" type="button">Try again</button></div>
+
+  <section class="apps-empty" id="apps-empty" aria-labelledby="apps-empty-title" hidden>
+    <h2 class="apps-empty-title" id="apps-empty-title" tabindex="-1">Bring your own games.</h2>
+    <p class="apps-empty-text">Upload a Windows game or program from this browser. It gets a Windows of its own and its own tile in Steam.</p>
+    <ul class="apps-kinds" role="list">
+      <li class="apps-kind"><b class="apps-kind-name">An installer</b><span class="apps-kind-text">A setup .exe or .msi, with its .bin parts. It runs in your stream the first time you start it.</span></li>
+      <li class="apps-kind"><b class="apps-kind-name">Ready to run</b><span class="apps-kind-text">A game's .exe, a zip or a whole folder. It starts as it is.</span></li>
+    </ul>
+    <button class="btn primary" id="apps-add-first" type="button" disabled>{{icon "plus"}}Add an app</button>
+  </section>
+
+  <input id="apps-repick" type="file" multiple tabindex="-1" aria-label="Choose the same files again" hidden>
+  <input id="apps-repick-dir" type="file" webkitdirectory tabindex="-1" aria-label="Choose the same folder again" hidden>
+</div>
+
+<template id="tpl-app">
+  <li class="apps-card" data-state="">
+    <div class="apps-head">
+      <h2 class="apps-name" data-part="name" tabindex="-1"></h2>
+      <p class="apps-chip" data-part="chip" data-state="fault" hidden>Needs attention</p>
+    </div>
+    <p class="apps-meta" data-part="meta"></p>
+    <ol class="apps-rail" data-part="rail" aria-label="Steps"></ol>
+    <div class="apps-progress" data-part="progress" hidden>
+      <div class="heat-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" data-part="bar"><i class="heat-bar-fill"></i></div>
+      <p class="apps-bar-text" data-part="bar-text"></p>
+    </div>
+    <p class="apps-line" data-part="line"></p>
+    <p class="apps-pending" data-part="pending" hidden>Shows in Steam once Steam restarts</p>
+    <div class="apps-actions" data-part="actions" hidden></div>
+    <details class="apps-more" data-part="more">
+      <summary class="apps-more-summary">Details</summary>
+      <dl class="apps-facts" data-part="facts"></dl>
+      <ul class="apps-files" data-part="files" role="list"></ul>
+    </details>
+  </li>
+</template>
+
+<dialog class="sheet" id="apps-add-sheet" aria-labelledby="apps-add-title" data-snap="medium">
+  <div class="sheet-handle" data-part="handle" aria-hidden="true"></div>
+  <header class="sheet-head">
+    <h2 class="sheet-title" id="apps-add-title" tabindex="-1">Add an app</h2>
+    <button class="sheet-close" type="button" data-close aria-label="Close">{{icon "close"}}</button>
+  </header>
+  <form class="contents" id="apps-add-form" novalidate>
+    <div class="sheet-body">
+      <fieldset class="apps-choice">
+        <legend class="field-label apps-legend">What is it?</legend>
+        <div class="apps-options">
+          <label class="apps-option"><input class="apps-radio" type="radio" name="kind" value="installer" checked><span class="apps-dot" aria-hidden="true"></span><span class="apps-option-text"><span class="apps-option-name">An installer</span><span class="apps-option-sub">Setup .exe or .msi, with its .bin parts</span></span></label>
+          <label class="apps-option"><input class="apps-radio" type="radio" name="kind" value="portable"><span class="apps-dot" aria-hidden="true"></span><span class="apps-option-text"><span class="apps-option-name">Ready to run</span><span class="apps-option-sub">A game's .exe, a zip or a folder</span></span></label>
+        </div>
+      </fieldset>
+
+      <div class="apps-drop" id="apps-drop">
+        <p class="apps-drop-title" id="apps-drop-title">Drop the files here</p>
+        <div class="apps-drop-keys">
+          <button class="btn small" id="apps-pick-files" type="button">Choose files</button>
+          <button class="btn small ghost" id="apps-pick-dir" type="button" hidden>Choose a folder</button>
+        </div>
+        <p class="field-hint apps-drop-hint" id="apps-drop-hint"></p>
+        <input id="apps-files" type="file" multiple tabindex="-1" aria-label="Files" hidden>
+        <input id="apps-dir" type="file" webkitdirectory tabindex="-1" aria-label="Folder" hidden>
+      </div>
+
+      <div class="apps-picked" id="apps-picked" hidden>
+        <p class="apps-picked-sum" id="apps-picked-sum"></p>
+        <ul class="apps-files" id="apps-picked-list" role="list"></ul>
+      </div>
+      <p class="field-error" id="apps-files-error" role="alert" hidden></p>
+
+      <div class="field" id="apps-installer-field" hidden>
+        <label class="field-label" for="apps-installer">Installer</label>
+        <div class="apps-select"><select class="input" id="apps-installer" aria-describedby="apps-installer-error"></select></div>
+        <p class="field-error" id="apps-installer-error" hidden></p>
+      </div>
+      <div class="field">
+        <label class="field-label" for="apps-name">Name in Steam</label>
+        <input class="input" id="apps-name" name="name" type="text" autocomplete="off" spellcheck="false" aria-describedby="apps-name-error">
+        <p class="field-error" id="apps-name-error" hidden></p>
+      </div>
+      <div class="field">
+        <label class="field-label" for="apps-disk">Drive</label>
+        <div class="apps-select"><select class="input" id="apps-disk" aria-describedby="apps-disk-hint apps-disk-error"></select></div>
+        <p class="field-hint" id="apps-disk-hint">Its files and its Windows folder go here. An installer needs room for what it installs too.</p>
+        <p class="field-error" id="apps-disk-error" hidden></p>
+      </div>
+      <p class="form-error" id="apps-add-error" role="alert"></p>
+    </div>
+    <footer class="sheet-actions">
+      <button class="btn ghost" type="button" data-close>Cancel</button>
+      <button class="btn primary" id="apps-add-go" type="submit">Add and upload</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="sheet" id="apps-pick-sheet" aria-labelledby="apps-pick-title" data-snap="medium">
+  <div class="sheet-handle" data-part="handle" aria-hidden="true"></div>
+  <header class="sheet-head">
+    <h2 class="sheet-title" id="apps-pick-title" tabindex="-1">What it starts</h2>
+    <button class="sheet-close" type="button" data-close aria-label="Close">{{icon "close"}}</button>
+  </header>
+  <form class="contents" id="apps-pick-form" novalidate>
+    <div class="sheet-body">
+      <p class="sheet-note" id="apps-pick-note"></p>
+      <fieldset class="apps-choice">
+        <legend class="field-label apps-legend">Program</legend>
+        <div class="apps-options" id="apps-progs"></div>
+      </fieldset>
+      <div class="field" id="apps-typed-field" hidden>
+        <label class="field-label" for="apps-typed">Path in its folder</label>
+        <input class="input mono" id="apps-typed" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="pfx/drive_c/Games/Game/Game.exe" aria-describedby="apps-typed-hint apps-typed-error">
+        <p class="field-hint" id="apps-typed-hint">An .exe under pfx/drive_c/ or files/.</p>
+        <p class="field-error" id="apps-typed-error" hidden></p>
+      </div>
+      <div class="field">
+        <label class="field-label" for="apps-args">Arguments</label>
+        <input class="input mono" id="apps-args" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="apps-args-hint apps-args-error">
+        <p class="field-hint" id="apps-args-hint">Passed to the program, like -windowed. Put "two words" in quotes to keep them together.</p>
+        <p class="field-error" id="apps-args-error" hidden></p>
+      </div>
+      <div class="apps-rescan-row">
+        <button class="btn small ghost" id="apps-rescan" type="button">{{icon "refresh"}}Look again</button>
+        <p class="field-hint" id="apps-rescan-hint">Looks through its Start menu, desktop and files again.</p>
+      </div>
+      <p class="form-error" id="apps-pick-error" role="alert"></p>
+    </div>
+    <footer class="sheet-actions">
+      <button class="btn ghost" type="button" data-close>Cancel</button>
+      <button class="btn primary" id="apps-pick-go" type="submit">Save</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="sheet" id="apps-rename-sheet" aria-labelledby="apps-rename-title" data-snap="medium">
+  <div class="sheet-handle" data-part="handle" aria-hidden="true"></div>
+  <header class="sheet-head">
+    <h2 class="sheet-title" id="apps-rename-title" tabindex="-1">Rename</h2>
+    <button class="sheet-close" type="button" data-close aria-label="Close">{{icon "close"}}</button>
+  </header>
+  <form class="contents" id="apps-rename-form" novalidate>
+    <div class="sheet-body">
+      <div class="field">
+        <label class="field-label" for="apps-rename-name">Name in Steam</label>
+        <input class="input" id="apps-rename-name" name="name" type="text" autocomplete="off" spellcheck="false" aria-describedby="apps-rename-hint apps-rename-name-error">
+        <p class="field-hint" id="apps-rename-hint">Steam shows the new name once it restarts.</p>
+        <p class="field-error" id="apps-rename-name-error" hidden></p>
+      </div>
+      <p class="form-error" id="apps-rename-error" role="alert"></p>
+    </div>
+    <footer class="sheet-actions">
+      <button class="btn ghost" type="button" data-close>Cancel</button>
+      <button class="btn primary" id="apps-rename-go" type="submit">Rename</button>
+    </footer>
+  </form>
+</dialog>
+{{end}}

@@ -70,6 +70,24 @@ func (p Probe) GameRunning() bool {
 	return false
 }
 
+// RunningApps lists the AppId of each of the user's Steam reapers that
+// runs now (ReaperApp), each once, in the order the processes were found:
+// an app id, or a shortcut's 64-bit game id. Apps (internal/userapps)
+// matches them against its shortcuts. Never nil.
+func (p Probe) RunningApps() []uint64 {
+	out := []uint64{}
+	for _, pid := range p.pids() {
+		dir := p.dir(pid)
+		if procUID(dir) != p.UID {
+			continue
+		}
+		if app, ok := ReaperApp(readCmdline(dir)); ok && !slices.Contains(out, app) {
+			out = append(out, app)
+		}
+	}
+	return out
+}
+
 // handoffActive reports whether the user manager has the handoff unit
 // loaded: a transient unit's file lives in its runtime directory until
 // the unit is collected. The user owns that directory, so the file is

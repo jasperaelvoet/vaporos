@@ -2,9 +2,9 @@
 // from the shell's one GET /status and the events after it (R1): the
 // nameplate, a summary per row, and the hold rule on Restart and Power off.
 // Live update.progress and power.idle move the Updates and Power rows
-// without a request. The Extensions row is the one exception: /status does
-// not carry them, so it asks GET /extensions once and follows
-// extensions.state. The pure modules and the hold load beside /auth/me,
+// without a request. The Extensions and Apps rows are the exceptions:
+// /status does not carry them, so each asks its GET once (Apps passively)
+// and follows extensions.state and apps.state. The pure modules and the hold load beside /auth/me,
 // keeping the first paint's scripts to the shell's.
 
 import { api, serverNow } from '../core/api.js';
@@ -96,6 +96,23 @@ function loadExtensions(opts) {
     .then(renderExtensions);
 }
 
+// appDoc is GET /apps, as extDoc is GET /extensions.
+let appDoc;
+
+async function renderApps() {
+  if (appDoc !== undefined) sum('apps', (await import('../apps-words.js')).rowLine(appDoc));
+}
+
+function loadApps(opts) {
+  api('GET', '/apps', undefined, opts)
+    .then((d) => {
+      appDoc = d;
+    }, () => {
+      if (appDoc === undefined) appDoc = null;
+    })
+    .then(renderApps);
+}
+
 function renderPlate() {
   put(byId('plate-word'), WORD[document.documentElement.dataset.state] || '');
   const sys = snap.system;
@@ -174,6 +191,13 @@ shell('system').then(async () => {
     renderExtensions();
   });
   onReconnect(() => loadExtensions({ passive: true }));
+  loadApps({ passive: true });
+  on('apps.state', (d) => {
+    if (!d || !Array.isArray(d.apps)) return;
+    appDoc = d;
+    renderApps();
+  });
+  onReconnect(() => loadApps({ passive: true }));
   M = await pure;
   wireKeys();
   onStatus(status);
