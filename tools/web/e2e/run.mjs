@@ -87,9 +87,13 @@ if (args.viewports) plannedLoads = plannedLoads.filter((l) => list(args.viewport
 if (args.schemes) plannedLoads = plannedLoads.filter((l) => list(args.schemes).includes(l.scheme));
 const plannedFlows = args['no-flows'] ? [] : selectFlows(await loadSpecs());
 
+// A flow may say where it runs (runs(matrix)) when the default cells can't
+// run it.
+const runsOf = (f) => (f.runs ? f.runs(args.matrix) : flowRuns(args.matrix));
+
 if (args.list) {
   for (const l of plannedLoads) console.log(`load ${l.preset} ${l.path} ${l.viewport} ${l.scheme}${l.motion === 'reduce' ? ' reduced-motion' : ''}${l.forcedColors ? ' forced-colors' : ''}`);
-  for (const f of plannedFlows) for (const r of flowRuns(args.matrix)) console.log(`flow ${f.id} (${f.spec}) ${f.preset ?? 'idle'} ${r.viewport} ${r.scheme}`);
+  for (const f of plannedFlows) for (const r of runsOf(f)) console.log(`flow ${f.id} (${f.spec}) ${f.preset ?? 'idle'} ${r.viewport} ${r.scheme}`);
   process.exit(0);
 }
 
@@ -292,7 +296,7 @@ try {
 
   const runnable = plannedFlows.filter((f) => canPreset || hasAlias(preset(f.preset ?? 'idle')));
   for (const f of plannedFlows) if (!runnable.includes(f)) report.skipped.push(`flow ${f.id}`);
-  const cells = runnable.flatMap((f) => flowRuns(args.matrix).map((c) => [f, c]));
+  const cells = runnable.flatMap((f) => runsOf(f).map((c) => [f, c]));
   report.flows = await pool(cells, n, ([f, c]) => runFlow(f, c));
 } catch (err) {
   console.error(`e2e: ${err?.stack ?? err}`);

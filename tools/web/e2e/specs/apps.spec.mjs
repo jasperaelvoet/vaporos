@@ -182,6 +182,10 @@ export default [
     id: 'SYS-apps-folder-installer',
     ui: ['next'],
     preset: 'apps-empty',
+    // Linux Chromium never finishes a folder upload in a narrow emulated
+    // viewport (setInputFiles times out at 390 px, works at 1280), so this
+    // flow runs at desktop width.
+    runs: (matrix) => (matrix === 'full' ? [{ viewport: 'desktop', scheme: 'dark' }, { viewport: 'desktop', scheme: 'light' }] : [{ viewport: 'desktop', scheme: 'dark' }]),
     // The last file's upload is held, then the reload cuts it off.
     allow: [/net::ERR_ABORTED/, /\/api\/v1\/apps\/anewaaaaaab\/files\/4/, /Failed to load resource/],
     async run(t) {
@@ -256,8 +260,9 @@ export default [
       await step('an archive that unpacks with no total says how much so far, and its steps include the unpack', async () => {
         await open(t);
         const c = card(page, unpacking.name);
-        assert.equal(await text(c.locator('.apps-bar-text')), W.look(unpacking).bar.text);
+        // The fake goes on unpacking, so only the form of the words is fixed.
         assert.match(W.look(unpacking).bar.text, / so far$/);
+        assert.match(await text(c.locator('.apps-bar-text')), /^\d+(\.\d)? [KMGT]?B so far$/);
         assert.equal(await text(c.locator('.apps-meta')), `${W.SOURCES['installer-archive']} · Unpacking · System drive`);
         assert.deepEqual(await texts(c.locator('.apps-step')), ['Upload, done', 'Unpack, next', 'In Steam', 'Install', 'Play']);
       });

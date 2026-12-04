@@ -602,9 +602,22 @@ func (f *devFake) appStepLocked(kind, id string) {
 		if job["kind"] != "unpack" {
 			return
 		}
-		total := math.Max(asNum(job["total"]), 2*asNum(x["bytes"]))
-		done := math.Min(total, asNum(job["bytes"])+math.Ceil(total/appUnpackStep))
-		x["job"] = map[string]any{"kind": "unpack", "bytes": done, "total": total}
+		// An unpack that knows only the bytes written (bsdtar without its
+		// position) keeps saying total 0 until it ends.
+		known := asNum(job["total"])
+		_, has := job["total"]
+		bytesOnly := has && known == 0
+		total := math.Max(known, 2*asNum(x["bytes"]))
+		steps := float64(appUnpackStep)
+		if bytesOnly {
+			steps *= 20 // slower, so a preset's card can be read before it ends
+		}
+		done := math.Min(total, asNum(job["bytes"])+math.Ceil(total/steps))
+		shown := total
+		if bytesOnly {
+			shown = 0
+		}
+		x["job"] = map[string]any{"kind": "unpack", "bytes": done, "total": shown}
 		switch {
 		case done >= total && x["source"] == userapps.SourceInstallerArchive:
 			// An installer's archive: ready to install, nothing scanned.

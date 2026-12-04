@@ -3264,9 +3264,15 @@ function appStep(e, kind, id) {
   switch (kind) {
     case 'unpack': {
       if (job.kind !== 'unpack') return;
-      const total = Math.max(asNum(job.total), 2 * asNum(x.bytes));
-      const done = Math.min(total, asNum(job.bytes) + Math.ceil(total / APP_UNPACK_STEPS));
-      x.job = { kind: 'unpack', bytes: done, total };
+      // An unpack that knows only the bytes written (bsdtar without its
+      // position) keeps saying total 0 until it ends.
+      const known = asNum(job.total);
+      const bytesOnly = 'total' in job && known === 0;
+      const total = Math.max(known, 2 * asNum(x.bytes));
+      // Slower, so a preset's card can be read before it ends.
+      const steps = bytesOnly ? 20 * APP_UNPACK_STEPS : APP_UNPACK_STEPS;
+      const done = Math.min(total, asNum(job.bytes) + Math.ceil(total / steps));
+      x.job = { kind: 'unpack', bytes: done, total: bytesOnly ? 0 : total };
       if (done >= total && x.source === 'installer-archive') {
         // An installer's archive: ready to install, nothing scanned.
         x.state = 'ready';
