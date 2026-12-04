@@ -586,7 +586,7 @@ func TestLaunchInstallSplitRefusals(t *testing.T) {
 	}
 }
 
-// An install run gets Proton's log in .vaporos and starts the CLS
+// An install run gets Proton's log in .vaporos and starts the unarc.dll
 // watcher for its root; a play run gets neither.
 func TestLaunchInstallLogAndClsFix(t *testing.T) {
 	b := newHookBox(t)

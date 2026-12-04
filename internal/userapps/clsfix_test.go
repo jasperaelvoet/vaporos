@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,30 +15,6 @@ import (
 
 	"github.com/jasperaelvoet/vaporos/internal/gamedrive"
 )
-
-func TestClsOffsets(t *testing.T) {
-	for _, c := range []struct {
-		in   string
-		want []int64
-	}{
-		{"", nil},
-		{"\x00Global\\\x00", []int64{1}},
-		{"Global\\\x00", nil},                    // nothing before it
-		{"\x00Global\\", nil},                    // nothing after it
-		{"\x00Global\\Read_MapFile_%s\x00", nil}, // part of a longer string
-		{"\x00Local\\Global\\\x00", nil},
-		{"\x00GLOBAL\\\x00", nil}, // the bytes, not the word
-		{"\x00Global/\x00", nil},
-		{"MZ\x00\x00Global\\\x00Read_MapFile_\x00", []int64{4}},
-		{"\x00Global\\\x00Global\\\x00", []int64{1, 9}}, // one NUL between both
-		{"\x00Global\\\x00\x00Global\\\x00", []int64{1, 10}},
-		{"\x00G\x00lobal\\\x00", nil},
-	} {
-		if got := clsOffsets([]byte(c.in)); !slices.Equal(got, c.want) {
-			t.Errorf("%q: %v, want %v", c.in, got, c.want)
-		}
-	}
-}
 
 // A synthetic PE: what matters is where the strings are.
 func clsBinary(strs ...string) []byte {
@@ -55,14 +30,11 @@ func clsBinary(strs ...string) []byte {
 	return b.Bytes()
 }
 
-// The DLL inside the setup, without Global\, and its helpers, with it.
+// A CLS DLL that takes its prefix from Init_MapFile_ and its helper,
+// which names its mappings Global\…: the pair FitGirl's setups unpack with.
 var (
-	clsDLL    = clsBinary("Read_MapFile_%s", "CLS-srep%02d", "Can't open read file mapping!")
-	clsDLLGl  = clsBinary(`Global\`, "Read_MapFile_%s")
-	clsHelper = clsBinary("Read_MapFile_%s", `Global\`, "CLS-srep%02d", `Global\`)
-	// The same helper as the patch leaves it: only the two G's are NUL.
-	clsHelperFixed = bytes.ReplaceAll(clsHelper, []byte("\x00Global\\\x00"), []byte("\x00\x00lobal\\\x00"))
-	clsLonger      = clsBinary(`Global\Read_MapFile_%s`, "x")
+	clsDLL    = clsBinary("IO_MapFile_", "Init_MapFile_", "Read_MapFile_", "Can't open read file mapping!")
+	clsHelper = clsBinary("IO_MapFile_", `Global\`, "Read_MapFile_", "Write_MapFile_")
 )
 
 type clsBox struct {
@@ -106,114 +78,58 @@ func (b *clsBox) log() string {
 	return string(got)
 }
 
-func TestClsFixPass(t *testing.T) {
+// The watcher writes nothing but unarc.dll: not the CLS helpers, their
+// DLLs, the setup or anything else in the temp folders.
+func TestClsFixLeavesCLSAlone(t *testing.T) {
 	b := newClsBox(t)
-	// Mismatched: the DLL has no Global\, the helpers do (case aside).
-	dll := b.write("is-ABCDE.tmp/CLS-srep.dll", clsDLL)
-	x64 := b.write("is-ABCDE.tmp/cls-srep_x64.exe", clsHelper)
-	x86 := b.write("is-ABCDE.tmp/CLS-SREP_X86.EXE", clsHelper)
-	// Consistent: both have it.
-	m2 := b.write("is-ABCDE.tmp/cls-magic2.dll", clsDLLGl)
-	m2x := b.write("is-ABCDE.tmp/cls-magic2_x64.exe", clsHelper)
-	// A helper whose Global\ is part of a longer string.
-	ldll := b.write("is-ABCDE.tmp/cls-lolly.dll", clsDLL)
-	lx := b.write("is-ABCDE.tmp/cls-lolly_x64.exe", clsLonger)
-	// A helper with no DLL beside it.
-	lone := b.write("is-ABCDE.tmp/cls-zstd_x64.exe", clsHelper)
-	// Directly in %TEMP% too, and in Wine's windows/temp.
-	top := b.write("cls-top_x86.exe", clsHelper)
-	b.write("cls-top.dll", clsDLL)
-	win := filepath.Join(b.root, "pfx/drive_c/windows/temp/is-Q.tmp")
-	hookMust(t, os.MkdirAll(win, 0o755))
-	hookMust(t, os.WriteFile(filepath.Join(win, "cls-w.dll"), clsDLL, 0o644))
-	hookMust(t, os.WriteFile(filepath.Join(win, "cls-w_x64.exe"), clsHelper, 0o644))
-	// Two folders deep is out of reach.
-	deep := b.write("is-ABCDE.tmp/sub/cls-deep_x64.exe", clsHelper)
-	b.write("is-ABCDE.tmp/sub/cls-deep.dll", clsDLL)
-
-	c := newClsFixer(b.fd)
-	c.pass()
-	for _, p := range []string{x64, x86, top, filepath.Join(win, "cls-w_x64.exe")} {
-		if got := b.read(p); !bytes.Equal(got, clsHelperFixed) {
-			t.Errorf("%s not patched:\n%q", p, got)
-		}
+	in := unarcBinary(t, unarcCtorA, unarcCtorB, unarcSum)
+	files := map[string][]byte{
+		"is-ABCDE.tmp/CLS-srep.dll":         clsDLL,
+		"is-ABCDE.tmp/cls-srep_x64.exe":     clsHelper,
+		"is-ABCDE.tmp/cls-srep_x86.exe":     clsHelper,
+		"is-ABCDE.tmp/cls-lollypop.dll":     clsDLL,
+		"is-ABCDE.tmp/cls-lollypop_x64.exe": clsHelper,
+		"is-ABCDE.tmp/facompress.dll":       in, // the probe's bytes, another name
+		"is-ABCDE.tmp/unarc.dll.bak":        in,
+		"is-ABCDE.tmp/sub/unarc.dll":        in, // two folders deep
+		"is-QWERT.tmp/setup.tmp":            in,
+		"cls-top_x86.exe":                   clsHelper,
+		"cls-top.dll":                       clsDLL,
 	}
-	for p, want := range map[string][]byte{dll: clsDLL, m2: clsDLLGl, m2x: clsHelper, ldll: clsDLL, lx: clsLonger, lone: clsHelper, deep: clsHelper} {
-		if got := b.read(p); !bytes.Equal(got, want) {
-			t.Errorf("%s was changed", p)
-		}
+	paths := map[string]string{}
+	for rel, data := range files {
+		paths[rel] = b.write(rel, data)
 	}
-	log := b.log()
-	if n := strings.Count(log, "cls-fix: patched "); n != 4 ||
-		!strings.Contains(log, "patched pfx/drive_c/users/steamuser/AppData/Local/Temp/is-ABCDE.tmp/cls-srep_x64.exe (2 Global\\ strings)\n") {
-		t.Fatalf("log:\n%s", log)
-	}
-
-	// Again: nothing left to patch, nothing written, nothing logged.
-	fi, _ := os.Stat(x64)
-	c.pass()
-	newClsFixer(b.fd).pass() // a watcher that starts over finds them done too
-	if again, _ := os.Stat(x64); !again.ModTime().Equal(fi.ModTime()) || b.log() != log {
-		t.Fatalf("a second pass wrote: %s", b.log())
-	}
-	if got := b.read(x64); !bytes.Equal(got, clsHelperFixed) {
-		t.Fatal("a second pass changed the helper")
-	}
-}
-
-func TestClsFixLeavesAlone(t *testing.T) {
-	b := newClsBox(t)
-	outside := filepath.Join(b.root, "outside.exe")
-	hookMust(t, os.WriteFile(outside, clsHelper, 0o644))
-	dllOut := filepath.Join(b.root, "outside.dll")
-	hookMust(t, os.WriteFile(dllOut, clsDLL, 0o644))
-	// A symlinked helper, a helper beside a symlinked DLL, and helpers
-	// and DLLs past their size caps (sparse).
-	b.write("is-1.tmp/cls-a.dll", clsDLL)
-	hookMust(t, os.Symlink(outside, filepath.Join(b.temp, "is-1.tmp/cls-a_x64.exe")))
-	bx := b.write("is-2.tmp/cls-b_x64.exe", clsHelper)
-	hookMust(t, os.Symlink(dllOut, filepath.Join(b.temp, "is-2.tmp/cls-b.dll")))
-	b.write("is-3.tmp/cls-c.dll", clsDLL)
-	big := b.write("is-3.tmp/cls-c_x64.exe", clsHelper)
-	hookMust(t, os.Truncate(big, maxClsHelper+1))
-	bigDLL := b.write("is-4.tmp/cls-d.dll", clsDLL)
-	hookMust(t, os.Truncate(bigDLL, maxClsDLL+1))
-	dx := b.write("is-4.tmp/cls-d_x64.exe", clsHelper)
-	// A symlinked temp folder.
+	u := b.write("is-ABCDE.tmp/unarc.dll", in)
+	// %TEMP% itself and Wine's windows/temp are looked in too.
+	top := b.write("unarc.dll", in)
+	win := filepath.Join(b.root, "pfx/drive_c/windows/temp/is-Q.tmp/unarc.dll")
+	hookMust(t, os.MkdirAll(filepath.Dir(win), 0o755))
+	hookMust(t, os.WriteFile(win, in, 0o644))
+	// A symlinked temp folder is not followed.
 	other := filepath.Join(b.root, "other")
 	hookMust(t, os.MkdirAll(other, 0o755))
-	hookMust(t, os.WriteFile(filepath.Join(other, "cls-e.dll"), clsDLL, 0o644))
-	hookMust(t, os.WriteFile(filepath.Join(other, "cls-e_x64.exe"), clsHelper, 0o644))
-	hookMust(t, os.Symlink(other, filepath.Join(b.temp, "is-5.tmp")))
-	bigBefore := b.read(big)
+	hookMust(t, os.WriteFile(filepath.Join(other, "unarc.dll"), in, 0o644))
+	hookMust(t, os.Symlink(other, filepath.Join(b.temp, "is-LINK.tmp")))
 
-	newClsFixer(b.fd).pass()
-	for p, want := range map[string][]byte{outside: clsHelper, bx: clsHelper, dx: clsHelper,
-		filepath.Join(other, "cls-e_x64.exe"): clsHelper, big: bigBefore} {
-		if got := b.read(p); !bytes.Equal(got, want) {
-			t.Errorf("%s was changed", p)
-		}
-	}
-	if log := b.log(); log != "" {
-		t.Errorf("log:\n%s", log)
-	}
-}
-
-// Files still being written wait for clsSettle.
-func TestClsFixSettle(t *testing.T) {
-	b := newClsBox(t)
-	clsSettle = time.Hour
-	b.write("is-1.tmp/cls-a.dll", clsDLL)
-	x := b.write("is-1.tmp/cls-a_x64.exe", clsHelper)
 	c := newClsFixer(b.fd)
 	c.pass()
-	if got := b.read(x); !bytes.Equal(got, clsHelper) {
-		t.Fatal("patched a file still being written")
-	}
-	clsNow = func() time.Time { return time.Now().Add(2 * time.Hour) }
 	c.pass()
-	if got := b.read(x); !bytes.Equal(got, clsHelperFixed) {
-		t.Fatal("not patched once settled")
+	for rel, want := range files {
+		if got := b.read(paths[rel]); !bytes.Equal(got, want) {
+			t.Errorf("%s was changed", rel)
+		}
+	}
+	if got := b.read(filepath.Join(other, "unarc.dll")); !bytes.Equal(got, in) {
+		t.Error("patched through a symlinked folder")
+	}
+	for _, p := range []string{u, top, win} {
+		if got := b.read(p); !bytes.Equal(got, unarcBinary(t, unarcCtorAFixed, unarcCtorBFixed, unarcSumFixed)) {
+			t.Errorf("%s not patched", p)
+		}
+	}
+	if log := b.log(); strings.Count(log, "\n") != 3 || !strings.Contains(log, "is-ABCDE.tmp/unarc.dll (memory probe, 3 places)") {
+		t.Fatalf("log:\n%s", log)
 	}
 }
 
@@ -286,12 +202,12 @@ func TestClsFixWatch(t *testing.T) {
 	}
 
 	writeProcStat(t, dir, 77, "S", 1000)
-	b.write("is-1.tmp/cls-a.dll", clsDLL)
-	x := b.write("is-1.tmp/cls-a_x64.exe", clsHelper)
+	x := b.write("is-1.tmp/unarc.dll", unarcBinary(t, unarcCtorA, unarcCtorB, unarcSum))
+	fixed := unarcBinary(t, unarcCtorAFixed, unarcCtorBFixed, unarcSumFixed)
 	done := make(chan error, 1)
 	go func() { done <- clsFix(context.Background(), p, 77) }()
 	deadline := time.Now().Add(5 * time.Second)
-	for !bytes.Equal(b.read(x), clsHelperFixed) {
+	for !bytes.Equal(b.read(x), fixed) {
 		if time.Now().After(deadline) {
 			t.Fatal("the watcher did not patch")
 		}

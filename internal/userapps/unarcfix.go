@@ -139,9 +139,10 @@ func unarcEdits(b []byte) (edits []unarcEdit, done int) {
 }
 
 // unarc patches the unarc.dll name in the folder dfd (rel from the root),
-// once per version of it. Unlike a helper it does not wait for the file
-// to settle: Inno writes the file front to back, a pattern found was
-// written already, and the setup loads it within a second.
+// once per version of it. It patches without waiting for the file to
+// settle (Inno writes it front to back, so a pattern found was written
+// already, and the setup loads it within a second); only a file with no
+// known probe waits for clsSettle before it is noted.
 func (c *clsFixer) unarc(dfd int, rel, name string) {
 	st, err := lstatAt(dfd, name)
 	if err != nil || !isRegStat(&st) || st.Size > maxUnarc {
