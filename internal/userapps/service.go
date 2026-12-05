@@ -63,9 +63,11 @@ type appState struct {
 	op       string     // the change under way ("" none): another is busy
 	up       sync.Mutex // one chunk at a time
 	received []int64    // per file while receiving; nil until read from the drive
-	job      *Job
-	tried    time.Time // the .vaporos/installing time the watch last scanned for
-	triedAt  time.Time // when
+	// addReceived is the same for the setup being added (Adding).
+	addReceived []int64
+	job         *Job
+	tried       time.Time // the .vaporos/installing time the watch last scanned for
+	triedAt     time.Time // when
 	// A check of the files that runs: stop ends it, done closes once it
 	// ended (a removal stops it).
 	stop context.CancelFunc

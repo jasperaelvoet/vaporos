@@ -4,8 +4,9 @@
 // has, choosing what an app starts, renaming, removing with its folder, Add
 // to Steam again, and Restart Steam with Start in the stream; installers
 // from a folder (its top folder left out) or inside an archive, choosing
-// which installer runs, an installer kept on another drive, and an
-// installer's files checked against their MD5 lists. The words
+// which installer runs, an installer kept on another drive, an
+// installer's files checked against their MD5 lists, and a setup added to
+// an installed app (uploaded like an app, or cancelled). The words
 // a card shows come from the fixtures through apps-words.js and
 // apps-files.js, the page's own pure modules. The IDs have no parity row
 // (BEYOND_PARITY in e2e/parity.mjs): the eight-page UI never had apps. See
@@ -414,6 +415,109 @@ export default [
       await step('the other check ends the same way', async () => {
         await lineOf(page, checking.name, `Start ${checking.name} in Steam to run its installer in your stream.`, 20000);
         assert.equal(await card(page, checking.name).locator('.apps-progress').isVisible(), false);
+      });
+    },
+  },
+  {
+    id: 'SYS-apps-setup',
+    ui: ['next'],
+    async run(t) {
+      const { page, step } = t;
+      const d = doc();
+      const x = need(d.apps.find((a) => W.canAddSetup(a, d)), 'an installed app that takes a setup');
+      const other = need(d.apps.find((a) => !W.installs(a)), 'an app that has no installer');
+      const add = `Add a setup to ${x.name}`;
+      await step('only an app that installs takes a setup, and Add a setup opens the sheet', async () => {
+        await open(t);
+        assert.equal(await card(page, other.name).getByRole('button', { name: `Add a setup to ${other.name}` }).count(), 0);
+        await card(page, x.name).getByRole('button', { name: add }).click();
+        await page.locator('#apps-setup-sheet[open]').waitFor();
+        assert.equal(await text(page.locator('#apps-setup-title')), add);
+        assert.match(await text(page.locator('#apps-setup-note')), /^An installer the app still needs/);
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'apps-setup-pick-files');
+        await assertAxe(page, 'the setup sheet open');
+      });
+      await step('the sheet says what is missing, and that an archive is no setup', async () => {
+        await page.click('#apps-setup-go');
+        assert.equal(await text(page.locator('#apps-setup-files-error')), W.plan([], 'installer').error);
+        await page.setInputFiles('#apps-setup-files', [file('runtime.zip', 4096, 'application/zip')]);
+        await page.click('#apps-setup-go');
+        assert.match(await text(page.locator('#apps-setup-files-error')), /^A setup is an installer with its files, not an archive\./);
+        await page.getByRole('button', { name: 'Clear the files' }).click();
+        assert.equal(await page.isVisible('#apps-setup-picked'), false);
+      });
+      await step('two installers are listed, and the one chosen is the one that runs', async () => {
+        await page.setInputFiles('#apps-setup-files', [file('windowsdesktop-runtime-8.0.11-win-x64.exe', 3000), file('vc_redist.x64.exe', 2000)]);
+        assert.match(await text(page.locator('#apps-setup-picked-sum')), /^2 files · /);
+        assert.deepEqual((await texts(page.locator('#apps-setup-installer option'))).sort(), ['vc_redist.x64.exe', 'windowsdesktop-runtime-8.0.11-win-x64.exe']);
+        await page.selectOption('#apps-setup-installer', 'vc_redist.x64.exe');
+      });
+      await step('Add and upload sends it, uploads it and adds it; the tile runs it next', async () => {
+        const body = write(page, 'POST', `/apps/${x.id}/setup`);
+        const finish = request(page, 'POST', `/apps/${x.id}/setup/finish`);
+        await page.click('#apps-setup-go');
+        const sent = await body;
+        assert.equal(sent.installer, 'vc_redist.x64.exe');
+        assert.deepEqual(sent.files.slice().sort((p, q) => p.path.localeCompare(q.path)),
+          [{ path: 'vc_redist.x64.exe', size: 2000 }, { path: 'windowsdesktop-runtime-8.0.11-win-x64.exe', size: 3000 }]);
+        await closed(page, 'apps-setup-sheet');
+        await finish;
+        await notice(page, `vc_redist.x64.exe is added. It runs the next time you start ${x.name} in Steam.`);
+        await lineOf(page, x.name, `Start ${x.name} in Steam to run vc_redist.x64.exe in your stream.`);
+        const c = card(page, x.name);
+        assert.match(await text(c.locator('.apps-meta')), /Ready to install/);
+        assert.equal(await text(c.locator('.apps-hint')), `It installs into ${x.name}'s own Windows. When it closes, ${x.name} starts as before.`);
+        assert.equal(await c.locator('.apps-progress').isVisible(), false);
+        assert.equal(await c.getByRole('button', { name: add }).count(), 0, 'one setup at a time: it runs first');
+      });
+    },
+  },
+  {
+    id: 'SYS-apps-setup-cancel',
+    ui: ['next'],
+    preset: 'apps-setup',
+    async run(t) {
+      const { page, step } = t;
+      const d = doc('apps-setup');
+      const x = need(d.apps.find((a) => a.adding && a.adding.received < a.adding.bytes), 'an app with a setup half received');
+      const ad = W.adding(x);
+      const choose = `Choose the files of ${x.name}'s setup`;
+      await step('the System row and the card say a setup is being added, with what the box has', async () => {
+        await open(t, '/system');
+        await until(page, (w) => document.getElementById('sum-apps').textContent.trim() === w, W.rowLine(d)[0]);
+        await open(t);
+        const c = card(page, x.name);
+        assert.match(await text(c.locator('.apps-meta')), /Setup paused/);
+        assert.equal(await text(c.locator('.apps-line')), W.look(x).line);
+        assert.equal(await text(c.locator('.apps-bar-text')), W.of(ad.received, ad.bytes));
+        assert.equal(await c.getByRole('button', { name: `Add a setup to ${x.name}` }).count(), 0);
+        await assertAxe(page, 'a setup half received');
+      });
+      await step('files that are not the setup are refused', async () => {
+        const chooser = page.waitForEvent('filechooser');
+        await card(page, x.name).getByRole('button', { name: choose }).click();
+        await (await chooser).setFiles([file('other.exe', 10)]);
+        await notice(page, `Those aren't the files of ${x.name}'s setup. Choose the ones you added it with.`);
+      });
+      await step('Cancel setup asks first, deletes what was received and leaves the app as it was', async () => {
+        const c = card(page, x.name);
+        const cancel = `Cancel setup for ${x.name}`;
+        await c.getByRole('button', { name: cancel }).click();
+        await page.locator('#confirm[open]').waitFor();
+        assert.equal(await text(page.locator('#confirm-title')), 'Cancel this setup?');
+        assert.equal(await text(page.locator('#confirm-body')), `What VaporOS received of ${ad.name} is deleted. ${x.name} stays as it is.`);
+        await page.click('#confirm-cancel');
+        await closed(page, 'confirm');
+        assert.match(await text(c.locator('.apps-meta')), /Setup paused/);
+        await c.getByRole('button', { name: cancel }).click();
+        const del = request(page, 'DELETE', `/apps/${x.id}/setup`);
+        await page.click('#confirm-ok');
+        await del;
+        await notice(page, `${ad.name} isn't added to ${x.name}.`);
+        await lineOf(page, x.name, W.look({ ...x, adding: null }).line);
+        assert.equal(await c.locator('.apps-progress').isVisible(), false);
+        await c.getByRole('button', { name: `Add a setup to ${x.name}` }).waitFor();
+        assert.equal(await page.evaluate(() => document.activeElement.dataset.act), 'setup', 'focus goes to Add a setup');
       });
     },
   },

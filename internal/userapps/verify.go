@@ -35,10 +35,14 @@ func verifyLimit(size int64) time.Duration {
 }
 
 // verifyBytes is what a check of a's files reads at most, as its time
-// limit counts it: the uploads, or what an installer's archive unpacked.
+// limit counts it: the uploads with the setups added later, or what an
+// installer's archive unpacked.
 func verifyBytes(a *App) int64 {
 	var n int64
 	for _, f := range a.Files {
+		n += f.Size
+	}
+	for _, f := range a.Added {
 		n += f.Size
 	}
 	if a.Source == SourceInstallerArchive {

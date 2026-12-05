@@ -64,7 +64,9 @@ test('unknown errors show the server text, capitalised', () => {
 
 test('Apps: refusal codes and statuses', () => {
   const rows = [
-    [409, 'too-many', 'POST', '/apps', 'Two apps are uploading already. Add this one once one of them is done.'],
+    [409, 'too-many', 'POST', '/apps', 'Two uploads are running already. Add this one once one of them is done.'],
+    [409, 'adding', 'POST', '/apps/aq3x7kd2mwp/setup', 'A setup is being added to it already. Finish that one, or cancel it.'],
+    [409, 'no-setup', 'DELETE', '/apps/aq3x7kd2mwp/setup', "That setup isn't being added any more."],
     [409, 'drive', 'POST', '/apps', "That drive can't take apps right now. Choose another one."],
     [507, 'no-space', 'PUT', '/apps/aq3x7kd2mwp/files/0?offset=0', 'The drive is out of space. Free up space, then try again.'],
     [409, 'not-streaming', 'POST', '/apps/aq3x7kd2mwp/start', 'Start a stream in Moonlight first, then press Start.'],

@@ -105,6 +105,8 @@ type App struct {
 	Files       []File      `json:"files"`
 	Installer   string      `json:"installer"`
 	Installers  []string    `json:"installers"`
+	Added       []File      `json:"added,omitempty"`  // the setups added later, each under added-<n>/
+	Adding      *Adding     `json:"adding,omitempty"` // the one being received
 	Checked     string      `json:"checked"`
 	Damaged     []string    `json:"damaged"`
 	State       string      `json:"state"`
@@ -119,6 +121,15 @@ type App struct {
 	Created     string      `json:"created"`
 	ScannedAt   string      `json:"scanned_at"`
 	InstalledAt string      `json:"installed_at"`
+}
+
+// Adding is a setup being added to an installed app: its files, all in
+// one new added-<n>/ folder, and the installer among them that runs once
+// they are there (docs/CONTRACTS.md "Apps", Adding a setup).
+type Adding struct {
+	Files     []File `json:"files"`
+	Installer string `json:"installer"`
+	Created   string `json:"created"`
 }
 
 // File is one uploaded file, relative to the root's files/.
@@ -244,6 +255,12 @@ func (a *App) Clone() *App {
 	c := *a
 	c.Files = slices.Clone(a.Files)
 	c.Installers = slices.Clone(a.Installers)
+	c.Added = slices.Clone(a.Added)
+	if a.Adding != nil {
+		ad := *a.Adding
+		ad.Files = slices.Clone(ad.Files)
+		c.Adding = &ad
+	}
 	c.Damaged = slices.Clone(a.Damaged)
 	c.Args = slices.Clone(a.Args)
 	c.Candidates = slices.Clone(a.Candidates)
@@ -347,6 +364,12 @@ func (r *Record) normalize() {
 		}
 		if a.Installers == nil {
 			a.Installers = []string{}
+		}
+		if len(a.Added) == 0 {
+			a.Added = nil // left out of the file
+		}
+		if a.Adding != nil && a.Adding.Files == nil {
+			a.Adding.Files = []File{}
 		}
 		if a.Damaged == nil {
 			a.Damaged = []string{}
@@ -509,8 +532,16 @@ func (a *App) Validate() error {
 		return fmt.Errorf("a %s source's files are on its own drive", a.Source)
 	}
 	inst := a.Installer
-	if a.Source == SourceInstallerArchive {
+	switch {
+	case a.Source == SourceInstallerArchive:
 		inst = "" // found in the archive, not among its files
+	case a.Source == SourceInstaller && containsPath(a.Added, inst):
+		// A setup added later runs: the app's own files still hold one.
+		i := slices.IndexFunc(a.Installers, func(p string) bool { return containsPath(a.Files, p) })
+		if i < 0 {
+			return errors.New("none of the installers is among the app's own files")
+		}
+		inst = a.Installers[i]
 	}
 	if err := CheckFiles(a.Source, a.Files, inst); err != nil {
 		return err
@@ -545,6 +576,9 @@ func (a *App) Validate() error {
 	case PhasePlay:
 	default:
 		return fmt.Errorf("unknown phase %q", a.Phase)
+	}
+	if err := a.checkAdded(); err != nil {
+		return err
 	}
 	if err := a.checkInstallers(); err != nil {
 		return err

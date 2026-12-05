@@ -8,6 +8,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -44,6 +45,124 @@ const (
 
 // setupDir is the folder below files/ an installer's archive unpacks to.
 const setupDir = "setup"
+
+// MaxAdded is the highest n of an added setup's folder, added-<n>.
+const MaxAdded = 999
+
+// AddedName is the folder below files/ of the n-th setup added later.
+func AddedName(n int) string { return "added-" + strconv.Itoa(n) }
+
+var addedRe = regexp.MustCompile(`^added-[1-9][0-9]{0,2}$`)
+
+// AddedFolder is the added-<n> folder the path p is in, "" when it is
+// in none.
+func AddedFolder(p string) string {
+	top, _, ok := strings.Cut(p, "/")
+	if !ok || !addedRe.MatchString(top) {
+		return ""
+	}
+	return top
+}
+
+// usesTop reports whether a file of a, received or still to come, is in
+// the top folder top case aside (Wine looks names up without case).
+func (a *App) usesTop(top string) bool {
+	lists := [][]File{a.Files, a.Added}
+	if a.Adding != nil {
+		lists = append(lists, a.Adding.Files)
+	}
+	for _, list := range lists {
+		for _, f := range list {
+			if t, _, ok := strings.Cut(f.Path, "/"); ok && strings.EqualFold(t, top) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// checkAdded checks the setups added to an app and the one being added
+// (docs/CONTRACTS.md "Apps", Adding a setup): only an app that installs
+// has them, each file is in an added-<n>/ folder none of the app's own
+// files is in, no two paths are the same case aside, and the setup being
+// added has a folder of its own with its installer in it.
+func (a *App) checkAdded() error {
+	if len(a.Added) == 0 && a.Adding == nil {
+		return nil
+	}
+	if !a.Installs() {
+		return fmt.Errorf("a %s source takes no added setup", a.Source)
+	}
+	tops := map[string]bool{}
+	seen := map[string]bool{}
+	var total int64
+	check := func(f File) (string, error) {
+		if err := CheckUploadPath(f.Path); err != nil {
+			return "", err
+		}
+		top := AddedFolder(f.Path)
+		switch {
+		case top == "":
+			return "", fmt.Errorf("the added file %q is in no added-<n> folder", f.Path)
+		case f.Size < 0 || f.Size > MaxTotalBytes:
+			return "", fmt.Errorf("%q: bad size %d", f.Path, f.Size)
+		case seen[foldKey(f.Path)]:
+			return "", fmt.Errorf("%q is there twice", f.Path)
+		}
+		if total += f.Size; total > MaxTotalBytes {
+			return "", errors.New("the added files are larger than 1 TiB in all")
+		}
+		seen[foldKey(f.Path)] = true
+		return top, nil
+	}
+	if len(a.Added) > MaxFiles {
+		return fmt.Errorf("more than %d added files", MaxFiles)
+	}
+	for _, f := range a.Added {
+		top, err := check(f)
+		if err != nil {
+			return err
+		}
+		tops[top] = true
+	}
+	if ad := a.Adding; ad != nil {
+		if len(a.Added)+len(ad.Files) > MaxFiles {
+			return fmt.Errorf("more than %d added files", MaxFiles)
+		}
+		if a.State != StateReady {
+			return fmt.Errorf("a %s app takes no setup", a.State)
+		}
+		if !validTime(ad.Created) {
+			return fmt.Errorf("adding: bad created %q", ad.Created)
+		}
+		if err := CheckFiles(SourceInstaller, ad.Files, ad.Installer); err != nil {
+			return fmt.Errorf("adding: %w", err)
+		}
+		if !IsInstaller(ad.Installer) {
+			return fmt.Errorf("adding: %q is no installer", ad.Installer)
+		}
+		own := ""
+		for _, f := range ad.Files {
+			top, err := check(f)
+			switch {
+			case err != nil:
+				return err
+			case tops[top]:
+				return fmt.Errorf("the setup being added is in %s, which holds one added before", top)
+			case own != "" && top != own:
+				return errors.New("the setup being added is in more than one folder")
+			}
+			own = top
+		}
+		tops[own] = true
+	}
+	for _, f := range a.Files {
+		if t, _, ok := strings.Cut(f.Path, "/"); ok && tops[strings.ToLower(t)] {
+			return fmt.Errorf("%q is in an added setup's folder", f.Path)
+		}
+	}
+	return nil
+}
 
 // ErrMultiPartText is the refusal of an archive in parts.
 const ErrMultiPartText = "VaporOS takes an archive in one file. Unpack it on your computer and add the folder instead."
@@ -467,7 +586,7 @@ func (a *App) checkInstallers() error {
 	switch a.Source {
 	case SourceInstaller:
 		for _, p := range a.Installers {
-			if !containsPath(a.Files, p) {
+			if !containsPath(a.Files, p) && !containsPath(a.Added, p) {
 				return fmt.Errorf("the installer %q is none of the files", p)
 			}
 		}
@@ -476,6 +595,9 @@ func (a *App) checkInstallers() error {
 		}
 	case SourceInstallerArchive:
 		for _, p := range a.Installers {
+			if containsPath(a.Added, p) {
+				continue
+			}
 			if !strings.HasPrefix(p, setupDir+"/") || strings.Count(p, "/")+1 > MaxSetupDepth {
 				return fmt.Errorf("the installer %q is not in the archive's setup/", p)
 			}

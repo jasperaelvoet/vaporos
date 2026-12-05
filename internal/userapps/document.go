@@ -60,6 +60,17 @@ type DocApp struct {
 	Steam      DocSteam    `json:"steam"`
 	Running    bool        `json:"running"`
 	Job        *Job        `json:"job"`
+	Adding     *DocAdding  `json:"adding"`
+}
+
+// DocAdding is the setup being added to an app: the folder it goes in,
+// its files as the record has them and what each has received.
+type DocAdding struct {
+	Folder    string    `json:"folder"`
+	Files     []DocFile `json:"files"`
+	Bytes     int64     `json:"bytes"`
+	Received  int64     `json:"received"`
+	Installer string    `json:"installer"`
 }
 
 type DocDrive struct {
@@ -118,6 +129,7 @@ const (
 type snapshot struct {
 	apps     []*App
 	received map[string][]int64
+	adding   map[string][]int64 // the same for the setups being added
 	jobs     map[string]*Job
 }
 
@@ -128,7 +140,7 @@ func (s *Service) snapshot() (snapshot, error) {
 	if err != nil {
 		return snapshot{}, err
 	}
-	sn := snapshot{received: map[string][]int64{}, jobs: map[string]*Job{}}
+	sn := snapshot{received: map[string][]int64{}, adding: map[string][]int64{}, jobs: map[string]*Job{}}
 	for _, a := range r.Apps {
 		sn.apps = append(sn.apps, a.Clone())
 		st := s.states[a.ID]
@@ -137,6 +149,9 @@ func (s *Service) snapshot() (snapshot, error) {
 		}
 		if st.received != nil {
 			sn.received[a.ID] = slices.Clone(st.received)
+		}
+		if st.addReceived != nil {
+			sn.adding[a.ID] = slices.Clone(st.addReceived)
 		}
 		if st.job != nil {
 			j := *st.job
@@ -163,20 +178,33 @@ func (s *Service) Document() (*Document, error) {
 		Limits: DocLimits{Chunk: maxChunk, Files: MaxFiles, Receiving: maxReceiving},
 		Places: s.places(ms)}
 	for _, a := range sn.apps {
-		rec := sn.received[a.ID]
-		if rec == nil && a.State == StateReceiving {
-			// A drive that is not there says nothing of what it holds:
-			// nothing is kept, and the next read asks the drive again.
-			if got, err := s.readReceived(a, ms); err == nil {
-				rec = got
-				s.mu.Lock()
-				if st := s.state(a.ID); st.received == nil {
-					st.received = slices.Clone(rec)
-				}
-				s.mu.Unlock()
+		// A drive that is not there says nothing of what it holds: nothing
+		// is kept, and the next read asks the drive again.
+		read := func(rec []int64, setup bool) []int64 {
+			files := a.uploading(setup)
+			if rec != nil && len(rec) == len(files) {
+				return rec
 			}
+			got, err := s.readReceived(a, files, ms)
+			if err != nil {
+				return nil
+			}
+			s.mu.Lock()
+			if p := s.state(a.ID).rec(setup); *p == nil {
+				*p = slices.Clone(got)
+			}
+			s.mu.Unlock()
+			return got
 		}
-		d.Apps = append(d.Apps, s.docApp(a, ms, rec, sn.jobs[a.ID], sj, prep, running))
+		rec := sn.received[a.ID]
+		if a.State == StateReceiving {
+			rec = read(rec, false)
+		}
+		x := s.docApp(a, ms, rec, sn.jobs[a.ID], sj, prep, running)
+		if ad := a.Adding; ad != nil {
+			x.Adding = docAdding(ad, read(sn.adding[a.ID], true))
+		}
+		d.Apps = append(d.Apps, x)
 	}
 	return d, nil
 }
@@ -218,6 +246,21 @@ func (s *Service) docApp(a *App, ms []gamedrive.Mount, rec []int64, job *Job, sj
 	}
 	x.Steam = steamStatus(a.Key, sj, prep)
 	x.Running = runs(a.Key, prep, running)
+	return x
+}
+
+func docAdding(ad *Adding, rec []int64) *DocAdding {
+	x := &DocAdding{Files: []DocFile{}, Installer: ad.Installer}
+	for i, f := range ad.Files {
+		x.Folder = AddedFolder(f.Path)
+		var got int64
+		if i < len(rec) {
+			got = min(rec[i], f.Size)
+		}
+		x.Files = append(x.Files, DocFile{Path: f.Path, Size: f.Size, Received: got})
+		x.Bytes += f.Size
+		x.Received += got
+	}
 	return x
 }
 
@@ -466,20 +509,21 @@ func filesRel(pl gamedrive.Place, p string) string {
 	return path.Join(pl.Rel, filesDir, p)
 }
 
-// readReceived is how much of each of a's files is on the drive: its
+// readReceived is how much of each of files, a's own or an added
+// setup's, is on the drive: its
 // size once complete, else its .vos-part's. The files place's judgement
 // comes first: a game drive that is not mounted leaves an empty mount
 // point, where every file would read as 0 bytes.
-func (s *Service) readReceived(a *App, ms []gamedrive.Mount) ([]int64, error) {
+func (s *Service) readReceived(a *App, files []File, ms []gamedrive.Mount) ([]int64, error) {
 	if _, err := LocateFiles(ms, a); err != nil {
 		return nil, err
 	}
-	out := make([]int64, len(a.Files))
+	out := make([]int64, len(files))
 	pl, err := a.FilesPlace()
 	if err != nil {
 		return nil, err
 	}
-	for i, f := range a.Files {
+	for i, f := range files {
 		if f.Size == 0 {
 			continue
 		}

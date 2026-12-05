@@ -153,7 +153,7 @@ var appendixB = map[string][]string{
 		"installer-code", "installer-waived", "installer-one-disk", "installer-no-disk",
 		"installer-source-error", "installer-two-vaporos", "installer-failed",
 		"extensions-installing", "extensions-restart", "extensions-attention",
-		"apps-empty", "apps-uploading", "apps-installing", "apps-pick", "apps-archive", "apps-split", "apps-verify"},
+		"apps-empty", "apps-uploading", "apps-installing", "apps-pick", "apps-archive", "apps-split", "apps-verify", "apps-setup"},
 	"scripts": {"stream", "stream-end", "pair", "update", "power-off", "wake", "reset"},
 }
 
@@ -1002,6 +1002,10 @@ var parityOS = []parityCase{
 	{"POST", "/apps/anope2aaaaa/scan", ``},
 	{"POST", "/apps/anope2aaaaa/readd", ``},
 	{"DELETE", "/apps/anope2aaaaa", ``},
+	{"POST", "/apps/anope2aaaaa/setup", `{"files":[{"path":"setup.exe","size":1}]}`},
+	{"PUT", "/apps/anope2aaaaa/setup/files/0?offset=0", ``},
+	{"POST", "/apps/anope2aaaaa/setup/finish", ``},
+	{"DELETE", "/apps/anope2aaaaa/setup", ``},
 }
 
 var parityInstaller = []parityCase{

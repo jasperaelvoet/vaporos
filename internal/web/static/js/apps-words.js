@@ -9,7 +9,6 @@ const list = (v) => (Array.isArray(v) ? v : []);
 export const base = (p) => String(p || '').split('/').pop();
 
 export const SOURCES = { installer: 'Installer', 'installer-archive': 'Installer in an archive', exe: 'Program', archive: 'Archive', folder: 'Folder' };
-export const FROM = { 'start-menu': 'Start menu', desktop: 'Desktop', files: 'Its files', 'program-files': 'Program Files', 'drive-c': 'Drive C', typed: 'Typed in' };
 export const PENDING = 'Shows in Steam once Steam restarts';
 export const FAULT = { state: 'fault', label: 'Needs attention' };
 
@@ -25,13 +24,30 @@ export const inFolder = (x) => x.source === 'folder' || list(x.files).some((f) =
 // split: its installer is kept on another drive than the one it installs to.
 export const split = (x) => !!(x && x.files_disk && x.files_disk !== x.disk);
 
+// adding is the setup being added to an installed app (Apps, Adding a
+// setup) as an upload: its files' paths and its installer less their
+// added-<n> folder, as they were chosen. null when none is.
+export function adding(x) {
+  const ad = x && x.adding;
+  if (!ad) return null;
+  const cut = String(ad.folder || '').length + 1;
+  const rel = (p) => String(p || '').slice(cut);
+  return { files: list(ad.files).map((f) => ({ ...f, path: rel(f.path) })), bytes: Number(ad.bytes) || 0, received: Number(ad.received) || 0, installer: rel(ad.installer), name: base(ad.installer) };
+}
+// upload is what a card's upload is of: the app's own files while it
+// receives them, else the setup being added, else null.
+export const upload = (x) => (x.state === 'receiving' ? { files: list(x.files), bytes: Number(x.bytes) || 0, received: Number(x.received) || 0, setup: false } : adding(x) ? { ...adding(x), setup: true } : null);
+// addedSetup: the installer that runs next is a setup added later, which
+// waits for no check of the app's own files.
+export const addedSetup = (x) => /^added-[1-9]\d{0,2}\//.test(String((x && x.installer) || ''));
+
 // The check of its files against MD5 lists (Apps, Checking the files). due:
 // to be checked before its installer may run (no checked field: never);
 // broken: damaged with the installer still to run, a fault.
 const checking = (x) => !!(x && x.job && x.job.kind === 'verify');
 const damaged = (x) => installs(x) && x.checked === 'damaged';
-const due = (x) => installs(x) && x.phase === 'install' && x.checked === '';
-const broken = (x) => damaged(x) && x.phase === 'install' && x.state === 'ready';
+const due = (x) => installs(x) && x.phase === 'install' && x.checked === '' && !addedSetup(x);
+const broken = (x) => damaged(x) && x.phase === 'install' && x.state === 'ready' && !addedSetup(x);
 // recheckable: a check may find a list (HasChecksums; an archive's are unpacked).
 const recheckable = (x) => src(x) === 'installer-archive' || list(x.files).some((f) => /^([^/]*\/){0,2}[^/]*\.md5$/i.test(f.path) && f.size <= 1 << 20);
 const firsts = (ps) => (ps.length > 3 ? `${ps.slice(0, 3).join(', ')} and ${ps.length - 3} more` : ps.join(', '));
@@ -56,7 +72,7 @@ export function checkedText(x) {
 export function verifyAt(x) {
   const d = filesDriveOf(x);
   if (!installs(x) || x.state !== 'ready' || x.running || x.job || (d && d.connected === false) || (x.checked === 'unchecked' && !recheckable(x)) || x.checked === undefined) return '';
-  return x.phase === 'install' && (damaged(x) || x.checked === '') ? 'card' : 'details';
+  return x.phase === 'install' && !addedSetup(x) && (damaged(x) || x.checked === '') ? 'card' : 'details';
 }
 
 export const MULTI_PART = 'VaporOS takes an archive in one file. Unpack it on your computer and add the folder instead.';
@@ -165,6 +181,17 @@ export function look(x, up = null) {
     else out.line = `Choose ${inFolder(x) ? 'the same folder' : x.files && x.files.length > 1 ? 'the same files' : 'the same file'} to go on.`;
     return out;
   }
+  const ad = adding(x);
+  if (ad) {
+    const done = ad.received >= ad.bytes;
+    out.plain = up && up.active ? 'Adding a setup' : done ? 'Setup uploaded' : 'Setup paused';
+    out.bar = { value: ad.bytes > 0 ? percent((ad.received / ad.bytes) * 100) : 100, text: of(ad.received, ad.bytes) + (up && up.active && up.rate > 0 ? ` · ${bytes(up.rate)}/s` : '') };
+    if (up && up.error) out.line = up.error;
+    else if (up && up.active) out.line = `Uploading ${ad.name}. Keep this page open until it's done.`;
+    else if (done) out.line = `VaporOS adds ${ad.name} next.`;
+    else out.line = `Choose ${inFolder(ad) ? 'the same folder' : ad.files.length > 1 ? 'the same files' : 'the same file'} to go on with ${ad.name}, or cancel it.`;
+    return out;
+  }
   if (x.state === 'unpacking') {
     const j = x.job || {};
     out.plain = 'Unpacking';
@@ -205,8 +232,11 @@ export function look(x, up = null) {
     out.plain = 'Ready to install';
     if (st === 'deleted' || st === 'off') out.line = tile[st];
     else if (x.error === 'nothing-found') out.line = `The installer left nothing to start. Start ${name} in Steam to run it again.`;
+    else if (addedSetup(x)) out.line = st === 'added' ? `Start ${name} in Steam to run ${base(x.installer)} in your stream.` : `Once its tile shows, start it in Steam to run ${base(x.installer)}.`;
     else out.line = st === 'added' ? `Start ${name} in Steam to run its installer in your stream.` : `Once its tile shows, start it in Steam to run its installer.`;
-    out.hint = INSTALL_HINT;
+    // A setup added later may well be the DirectX or Visual C++ the hint
+    // says to untick.
+    out.hint = addedSetup(x) ? `It installs into ${name}'s own Windows. When it closes, ${name} starts as before.` : INSTALL_HINT;
     return out;
   }
   if (!x.target) {
@@ -234,10 +264,15 @@ export const reachable = (x) => !needs(x).some((d) => d && d.connected === false
 
 // canStart: the Start button, which starts the tile in the stream that runs
 // (an installer not while the hook says damaged or verifying).
-export const canStart = (x, doc) => !!(doc && doc.streaming) && reachable(x) && x.state === 'ready' && !x.running && !!x.steam && x.steam.status === 'added' && (x.phase === 'install' ? !damaged(x) && !due(x) && !checking(x) : !!x.target);
+export const canStart = (x, doc) => !!(doc && doc.streaming) && reachable(x) && x.state === 'ready' && !x.running && !!x.steam && x.steam.status === 'added' && (x.phase === 'install' ? addedSetup(x) || (!damaged(x) && !due(x) && !checking(x)) : !!x.target);
 
-// canReinstall: Run installer again, by the install phase's drives.
-export const canReinstall = (x) => installs(x) && x.state === 'ready' && x.phase === 'play' && !x.running && !x.job && !damaged(x) && reachable({ ...x, phase: 'install' });
+// canAddSetup: Add a setup, for an installed app with nothing else going
+// on, from the home network, while the drive with its installers is there.
+export const canAddSetup = (x, doc) => installs(x) && x.state === 'ready' && x.phase === 'play' && !x.adding && !x.job && !x.running && !!doc && doc.local !== false && !(filesDriveOf(x) && filesDriveOf(x).connected === false);
+
+// canReinstall: Run installer again, by the install phase's drives. Not
+// while a setup is being added, which runs next once it is.
+export const canReinstall = (x) => installs(x) && x.state === 'ready' && x.phase === 'play' && !x.adding && !x.running && !x.job && !damaged(x) && reachable({ ...x, phase: 'install' });
 
 // canPick: the program and its arguments can be chosen.
 export const canPick = (x) => reachable(x) && x.state === 'ready' && x.phase === 'play' && !x.job;
@@ -250,11 +285,13 @@ export function rowLine(doc) {
   const head = plural(xs.length, 'app');
   const failed = xs.filter((x) => x.state === 'failed' || broken(x)).length;
   const up = xs.find((x) => x.state === 'receiving');
+  const setup = xs.find((x) => x.adding);
   const unpack = xs.find((x) => x.state === 'unpacking');
   const check = xs.find(checking);
   const pending = xs.filter((x) => x.steam && x.steam.status === 'pending').length;
   if (failed) return [`${head} · ${failed} ${failed === 1 ? 'needs' : 'need'} attention`, 'cold'];
   if (up) return [`${head} · uploading ${up.name} · ${share(up)}%`, 'hot'];
+  if (setup) return [`${head} · adding a setup to ${setup.name}`, 'hot'];
   if (unpack) return [`${head} · unpacking ${unpack.name}`, 'hot'];
   if (check) return [`${head} · checking ${check.name}'s files`, 'hot'];
   if (pending) return [`${head} · ${plural(pending, 'new tile')} ${pending === 1 ? 'waits' : 'wait'} for Steam`, 'warm'];

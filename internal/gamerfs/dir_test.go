@@ -101,6 +101,41 @@ func TestRemove(t *testing.T) {
 	}
 }
 
+func TestRemoveDir(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "a", "b", "file"), "x")
+	if err := RemoveDir(root, "a/b"); err == nil {
+		t.Fatal("removed a directory that holds a file")
+	}
+	if err := RemoveDir(root, "a/b/file"); err == nil {
+		t.Fatal("removed a file")
+	}
+	if err := Remove(root, "a/b/file"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveDir(root, "a/b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveDir(root, "a/b"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing: %v", err)
+	}
+	// A symlink to a directory is no directory, and nothing goes through one.
+	other := t.TempDir()
+	if err := os.Mkdir(filepath.Join(other, "victim"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustSymlink(t, other, filepath.Join(root, "linked"))
+	if err := RemoveDir(root, "linked"); err == nil {
+		t.Fatal("removed a symlink")
+	}
+	if err := RemoveDir(root, "linked/victim"); err == nil {
+		t.Fatal("removed through a symlinked directory")
+	}
+	if _, err := os.Stat(filepath.Join(other, "victim")); err != nil {
+		t.Fatalf("victim went: %v", err)
+	}
+}
+
 func TestOpenOrCreate(t *testing.T) {
 	withUmask(t, 0o077)
 	root := t.TempDir()

@@ -22,7 +22,7 @@ const APPENDIX_B = [
   'no-gpu', 'sunshine-starting', 'sunshine-stopped', 'sunshine-unreachable', 'reboot-needed',
   'disk-low', 'storage-missing', 'storage-pending', 'logs-empty', 'logs-error',
   'extensions-installing', 'extensions-restart', 'extensions-attention',
-  'apps-empty', 'apps-uploading', 'apps-installing', 'apps-pick', 'apps-archive', 'apps-split', 'apps-verify',
+  'apps-empty', 'apps-uploading', 'apps-installing', 'apps-pick', 'apps-archive', 'apps-split', 'apps-verify', 'apps-setup',
   'installer-code', 'installer-waived', 'installer-one-disk', 'installer-no-disk', 'installer-source-error', 'installer-two-vaporos', 'installer-failed',
 ];
 

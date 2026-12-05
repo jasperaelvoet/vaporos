@@ -19,6 +19,8 @@ const PARTS = [/\.part0*([2-9]|[1-9]\d+)\.rar$/i, /\.r\d\d$/i, /\.\d{3}$/i, /\.z
 export const isPart = (p) => PARTS.some((re) => re.test(String(p)));
 export const ARCHIVE_HINT = "Unpacking needs room for the archive and what's in it. Games on several discs, and games that check for their disc, don't work.";
 export const FLAT = "Its subfolders weren't included. Add the folder from a computer.";
+// FROM is where a scan found a program.
+export const FROM = { 'start-menu': 'Start menu', desktop: 'Desktop', files: 'Its files', 'program-files': 'Program Files', 'drive-c': 'Drive C', typed: 'Typed in' };
 
 // ---- rules the box checks too (Apps, Record and Files)
 

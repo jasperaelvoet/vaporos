@@ -58,6 +58,23 @@ func remove(root string, parts []string) error {
 	return nil
 }
 
+func removeDir(root string, parts []string) error {
+	rootfd, err := openRoot(root, -1)
+	if err != nil {
+		return err
+	}
+	last := len(parts) - 1
+	dfd, err := walkDirs(rootfd, root, parts[:last], nil)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dfd)
+	if err := unix.Unlinkat(dfd, parts[last], unix.AT_REMOVEDIR); err != nil {
+		return &fs.PathError{Op: "rmdir", Path: join(root, parts), Err: err}
+	}
+	return nil
+}
+
 func openOrCreate(root string, parts []string, perm os.FileMode, uid, gid int) (*os.File, error) {
 	rootfd, err := openRoot(root, uid)
 	if err != nil {

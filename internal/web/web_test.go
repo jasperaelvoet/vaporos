@@ -630,8 +630,12 @@ const (
 	// Both took 4.5 kB more, 0.7 kB from full, when Apps checked an
 	// installer's files against its MD5 lists: the check's progress, the
 	// damaged card, its Details row and Check files again (3.8 kB raw).
-	budgetTotalRaw = 863_500 // every embedded static file of every set (fonts included), until the legacy UI is deleted
-	budgetNextRaw  = 621_500 // the next set's own files (static/app.css, static/pages/, static/js/)
+	// Both took 18 kB more, 1.1 kB from full, when an installed app began
+	// to take a setup added later: the setup sheet (apps-setup.js, 7.8 kB),
+	// its dialog, the card's words and buttons for a setup being added, and
+	// the upload moved to a module of its own (apps-upload.js).
+	budgetTotalRaw = 881_500 // every embedded static file of every set (fonts included), until the legacy UI is deleted
+	budgetNextRaw  = 639_500 // the next set's own files (static/app.css, static/pages/, static/js/)
 
 	// The next set (ARCH §3.3): what one page needs before it can paint and
 	// work, as served. Re-baselined when the page stylesheets and the web
@@ -642,14 +646,17 @@ const (
 	// took 500 B more, 250 B from full on System › Power, when the power
 	// plan came there (1.3 kB gzipped), and 250 B more, 236 B from full on
 	// it, when core/api.js began to send an app's upload (a Blob body, an
-	// AbortSignal, a refusal's JSON on ApiError) for System › Apps.
-	budgetPageGz     = 58_750 // HTML + app.css + the page's stylesheets + head.js + the modules it loads at start, gzipped
+	// AbortSignal, a refusal's JSON on ApiError) for System › Apps, and 250 B
+	// more, 254 B from full on it, when Apps took a setup added later: the
+	// setup dialog's markup and the card's words for one being added (the
+	// upload itself left the page for apps-upload.js, loaded when one starts).
+	budgetPageGz     = 59_000 // HTML + app.css + the page's stylesheets + head.js + the modules it loads at start, gzipped
 	budgetBarePageGz = 40_000 // sign-in and first-run setup
 	budgetInstallGz  = 52_000 // the installer wizard (its steps and the time zone list are in its HTML)
 	budgetCSSGz      = 14_000 // app.css as served: the shell, the tokens and the font faces
 	budgetPageCSSGz  = 4_000  // each static/pages/<page>.css as served
 	budgetModuleRaw  = 24_000 // any single module, before gzip
-	budgetLazyGz     = 43_500 // a page's on-demand import() modules together: 30,000 until the heat fields became canvases, whose painter (ui/thermal.js and heatmap.js, 6.5 kB) the PIN pad and the scene can load on any page; 37,000 until System › Apps added its error words and confirms (0.7 kB, which any page may load) and its two sheets; 38,000 until the add sheet's rules left apps-words.js for apps-files.js, which only the sheets load (3.5 kB gzipped the page no longer needs to paint), and Apps took installers in folders and archives, the installer sheet and a second drive
+	budgetLazyGz     = 50_000 // a page's on-demand import() modules together: 30,000 until the heat fields became canvases, whose painter (ui/thermal.js and heatmap.js, 6.5 kB) the PIN pad and the scene can load on any page; 37,000 until System › Apps added its error words and confirms (0.7 kB, which any page may load) and its two sheets; 38,000 until the add sheet's rules left apps-words.js for apps-files.js, which only the sheets load (3.5 kB gzipped the page no longer needs to paint), and Apps took installers in folders and archives, the installer sheet and a second drive; 43,500 until Apps took a setup added later: its sheet (2.9 kB) and the upload, which left the page's start for apps-upload.js (2.6 kB)
 )
 
 func TestAssetBudget(t *testing.T) {

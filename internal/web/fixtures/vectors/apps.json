@@ -1,5 +1,5 @@
 {
-  "description": "Apps: what adding, uploading, changing and starting an app refuse (names, files, the installer, targets, arguments and phases, in userapps' words), an upload in chunks that resumes at what the box has, an archive that unpacks and is scanned, an installer's archive kept on another drive that unpacks into its installers, an installer whose files are checked against their MD5 list at finish and again on request (what Check files again refuses, and a removal that stops a check), an installer that runs in the stream and is scanned when it closes, Restart Steam, a program to choose, Add to Steam again and a session's start that adds the pending tiles.",
+  "description": "Apps: what adding, uploading, changing and starting an app refuse (names, files, the installer, targets, arguments and phases, in userapps' words), an upload in chunks that resumes at what the box has, an archive that unpacks and is scanned, an installer's archive kept on another drive that unpacks into its installers, an installer whose files are checked against their MD5 list at finish and again on request (what Check files again refuses, and a removal that stops a check), an installer that runs in the stream and is scanned when it closes, Restart Steam, a program to choose, Add to Steam again a session's start that adds the pending tiles, and a setup added to an installed app (its rules, its upload, finish and cancel, and that it counts as an upload).",
   "vectors": [
     {
       "name": "apps-refusals",
@@ -156,6 +156,44 @@
         {"req": "POST /apps/ahgw4lgcy3k/verify", "body": {}, "expect": {"status": 200, "body": {"checked": "", "damaged": [], "job": {"kind": "verify", "bytes": 0, "total": 6690742223}}}},
         {"req": "PUT /apps/ahgw4lgcy3k", "body": {"name": "Hades 2"}, "expect": {"status": 409, "body": {"reason": "busy"}}},
         {"req": "DELETE /apps/ahgw4lgcy3k", "expect": {"status": 200, "body": {}}}
+      ]
+    },
+    {
+      "name": "apps-setup",
+      "preset": "idle",
+      "ignore_topics": ["power.idle"],
+      "steps": [
+        {"req": "POST /apps/ab5rn4tvhq2/setup", "body": {"files": [{"path": "setup.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "Cave Story has no installer: only an app that installs takes a setup"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"files": []}, "expect": {"status": 400, "body": {"error": "1 to 4096 files"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"files": [{"path": "readme.txt", "size": 1}]}, "expect": {"status": 400, "body": {"error": "no installer: none of the files is an .exe or .msi VaporOS can run"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"files": [{"path": "Runtime.zip", "size": 1}]}, "expect": {"status": 400, "body": {"error": "no installer: none of the files is an .exe or .msi VaporOS can run"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"files": [{"path": "../setup.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "no installer: none of the files is an .exe or .msi VaporOS can run"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"files": [{"path": "setup.exe", "size": 1}, {"path": "../data.bin", "size": 1}]}, "expect": {"status": 400, "body": {"error": "\"../data.bin\": the name \"..\" is not allowed"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"files": [{"path": "a.exe", "size": 1}, {"path": "b.exe", "size": 1}], "installer": "c.exe"}, "expect": {"status": 400, "body": {"error": "the installer \"c.exe\" is none of the files"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"files": [{"path": "setup.exe", "size": 1}, {"path": "notes.txt", "size": 1}], "installer": "notes.txt"}, "expect": {"status": 400, "body": {"error": "\"notes.txt\" is not an .exe or .msi"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"files": [{"path": "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/setup.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "\"a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/setup.exe\" is more than 15 folders deep"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/setup/files/0?offset=0", "raw": "abcd", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 409, "body": {"reason": "no-setup"}}},
+        {"req": "DELETE /apps/aq3x7kd2mwp/setup", "expect": {"status": 409, "body": {"reason": "no-setup"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup/finish", "body": {}, "expect": {"status": 200, "body": {"id": "aq3x7kd2mwp", "phase": "play", "adding": null}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"files": [{"path": "Runtime/setup.exe", "size": 8}, {"path": "Runtime/data.bin", "size": 2}, {"path": "other.msi", "size": 1}], "installer": "Runtime/setup.exe"}, "expect": {"status": 201, "body": {"id": "aq3x7kd2mwp", "state": "ready", "phase": "play", "installer": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe", "installers": ["setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe"], "adding": {"folder": "added-1", "installer": "added-1/Runtime/setup.exe", "bytes": 11, "received": 0, "files": [{"path": "added-1/Runtime/setup.exe", "size": 8, "received": 0}, {"path": "added-1/Runtime/data.bin", "size": 2, "received": 0}, {"path": "added-1/other.msi", "size": 1, "received": 0}]}}, "events": [["apps.state", {"apps": [{"id": "aq3x7kd2mwp", "adding": {"folder": "added-1"}}, {}]}]]}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"files": [{"path": "setup.exe", "size": 1}]}, "expect": {"status": 409, "body": {"reason": "adding"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/setup/files/0?offset=0", "raw": "abcd", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 200, "body": {"received": 4}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/setup/files/0?offset=0", "raw": "abcd", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 409, "body": {"received": 4}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/setup/files/0?offset=4", "raw": "0123456789", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 400, "body": {"error": "these bytes go past the file's size"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/setup/files/3?offset=0", "raw": "x", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 404, "body": {"error": "no such file"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup/finish", "body": {}, "expect": {"status": 409, "body": {"reason": "incomplete"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/setup/files/0?offset=4", "raw": "efgh", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 200, "body": {"received": 8}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/setup/files/1?offset=0", "raw": "xy", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 200, "body": {"received": 2}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/setup/files/2?offset=0", "raw": "z", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 200, "body": {"received": 1}}},
+        {"req": "GET /apps", "passive": true, "expect": {"body": {"apps": [{"id": "aq3x7kd2mwp", "bytes": 1022861896, "received": 1022861896, "adding": {"bytes": 11, "received": 11}}, {}]}}},
+        {"req": "POST /apps", "body": {"name": "Two", "source": "exe", "disk": "/var", "files": [{"path": "two.exe", "size": 1}]}, "expect": {"status": 201, "body": {"id": "anewaaaaaab"}}},
+        {"req": "POST /apps", "body": {"name": "Three", "source": "exe", "disk": "/var", "files": [{"path": "three.exe", "size": 1}]}, "expect": {"status": 409, "body": {"reason": "too-many"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup/finish", "body": {}, "expect": {"status": 200, "body": {"id": "aq3x7kd2mwp", "state": "ready", "phase": "install", "error": "", "adding": null, "installer": "added-1/Runtime/setup.exe", "installers": ["setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe", "added-1/Runtime/setup.exe", "added-1/other.msi"], "used": 2318000011, "target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/setup/files/0?offset=8", "raw": "x", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 409, "body": {"reason": "no-setup"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"files": [{"path": "vc_redist.x64.exe", "size": 3}]}, "expect": {"status": 201, "body": {"adding": {"folder": "added-2", "installer": "added-2/vc_redist.x64.exe", "bytes": 3}}}},
+        {"req": "POST /apps/anewaaaaaab/setup", "body": {"files": [{"path": "setup.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "Two has no installer: only an app that installs takes a setup"}}},
+        {"req": "DELETE /apps/aq3x7kd2mwp/setup", "expect": {"status": 200, "body": {"id": "aq3x7kd2mwp", "adding": null, "phase": "install", "installer": "added-1/Runtime/setup.exe"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp", "body": {"installer": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe"}, "expect": {"status": 200, "body": {"installer": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe"}}}
       ]
     }
   ]

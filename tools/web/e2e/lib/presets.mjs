@@ -120,7 +120,8 @@ export const PRESETS = [
   // GET /apps (internal/web/fixtures/base/apps.json): none yet, an upload
   // and an unpack, an installer running in the stream, apps that need a
   // choice, installers in archives, installers kept on a drive that is
-  // away, and installers' files checked against their MD5 lists.
+  // away, installers' files checked against their MD5 lists, and a setup
+  // being added to an installed app.
   { name: 'apps-empty', group: 'apps', topics: ['system', 'apps'] },
   { name: 'apps-uploading', group: 'apps', topics: ['system', 'apps'] },
   { name: 'apps-installing', group: 'apps', topics: ['home', 'system', 'apps'] },
@@ -128,6 +129,7 @@ export const PRESETS = [
   { name: 'apps-archive', group: 'apps', topics: ['system', 'apps'] },
   { name: 'apps-split', group: 'apps', topics: ['system', 'apps'] },
   { name: 'apps-verify', group: 'apps', topics: ['system', 'apps'] },
+  { name: 'apps-setup', group: 'apps', topics: ['system', 'apps'] },
   {
     name: 'installer-code',
     group: 'installer',

@@ -117,20 +117,20 @@ function pick(id) {
   input.click();
 }
 
-// fromEntries walks dropped files and folders, leaving out what starts with
-// a dot, and stops one past the limit: that is enough for plan to refuse
-// it, and a huge folder isn't walked to the end.
-async function fromEntries(entries) {
-  const out = [];
-  const max = limit() + 1;
+// walkEntries walks dropped files and folders (FileSystemEntry objects),
+// leaving out what starts with a dot, and stops at max files: one past a
+// limit is enough for plan to refuse it, and a huge folder isn't walked
+// to the end. failed: the browser couldn't read them all.
+export async function walkEntries(entries, max) {
+  const files = [];
   const walk = async (e) => {
-    if (!e || out.length >= max || e.name.startsWith('.')) return;
+    if (!e || files.length >= max || e.name.startsWith('.')) return;
     if (e.isFile) {
       const file = await new Promise((ok, no) => e.file(ok, no));
-      out.push({ file, path: e.fullPath.replace(/^\/+/, ''), size: file.size });
+      files.push({ file, path: e.fullPath.replace(/^\/+/, ''), size: file.size });
     } else if (e.isDirectory) {
       const r = e.createReader();
-      for (let batch = await read(r); batch.length && out.length < max; batch = await read(r)) {
+      for (let batch = await read(r); batch.length && files.length < max; batch = await read(r)) {
         for (const c of batch) await walk(c);
       }
     }
@@ -139,9 +139,17 @@ async function fromEntries(entries) {
   try {
     for (const e of entries) await walk(e);
   } catch {
-    fieldError(byId('apps-files'), "The browser couldn't read those files. Choose them with the buttons instead.");
+    return { files, failed: true };
   }
-  return out;
+  return { files, failed: false };
+}
+
+export const UNREADABLE = "The browser couldn't read those files. Choose them with the buttons instead.";
+
+async function fromEntries(entries) {
+  const r = await walkEntries(entries, limit() + 1);
+  if (r.failed) fieldError(byId('apps-files'), UNREADABLE);
+  return r.files;
 }
 
 // take adds picked files (a path once), leaving out hidden ones. A drop

@@ -62,6 +62,9 @@ const RULES = [
   ['*', '/apps*', 503, '', "VaporOS can't read its list of apps right now. Try again in a moment."],
   ['POST', '/apps', 403, 'only from the local network', 'Apps can only be added from your home network.'],
   ['PUT', '/apps/{x}/files/{x}', 403, 'only from the local network', 'Apps can only be added from your home network.'],
+  ['POST', '/apps/{x}/setup', 403, 'only from the local network', 'Setups can only be added from your home network.'],
+  ['PUT', '/apps/{x}/setup/files/{x}', 403, 'only from the local network', 'Setups can only be added from your home network.'],
+  ['POST', '/apps/{x}/setup', 400, 'no installer', "There's no .exe or .msi among these files. Choose the installer too."],
   ['PUT', '/apps/{x}', 400, 'part of wine', "That's part of Wine, not the app. Choose the app's own .exe."],
   ['PUT', '/apps/{x}', 400, 'arguments:', "VaporOS can't pass these arguments. Use at most 16 words, without % or control characters."],
   ['PUT', '/apps/{x}', 400, 'target:', "VaporOS can't start that program. Use an .exe under pfx/drive_c/ or files/."],
@@ -71,7 +74,9 @@ const RULES = [
 
 // APPS: the codes Apps refuses with ({"reason"} or {"code"}, docs/CONTRACTS.md).
 const APPS = {
-  'too-many': 'Two apps are uploading already. Add this one once one of them is done.',
+  'too-many': 'Two uploads are running already. Add this one once one of them is done.',
+  adding: 'A setup is being added to it already. Finish that one, or cancel it.',
+  'no-setup': "That setup isn't being added any more.",
   'no-proton': "Apps need CachyOS Proton, which isn't ready. Check Extensions.",
   drive: "That drive can't take apps right now. Choose another one.",
   'no-space': 'The drive is out of space. Free up space, then try again.',

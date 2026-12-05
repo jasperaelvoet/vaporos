@@ -249,6 +249,7 @@ test("an installer kept on another drive: both drives, each where it's needed", 
   assert.equal(W.canReinstall({ ...played, files_drive: { label: 'USB', connected: true } }), true);
   assert.equal(W.canReinstall({ ...played, files_drive: { label: 'USB', connected: true }, running: true }), false);
   assert.equal(W.canReinstall({ ...played, phase: 'install' }), false);
+  assert.equal(W.canReinstall({ ...played, files_drive: { label: 'USB', connected: true }, adding: { folder: 'added-1', files: [], bytes: 0, received: 0, installer: 'added-1/a.exe' } }), false);
   // Uploads go to the installer's drive alone.
   const rx = { ...x, state: 'receiving', drive: { label: '', connected: false } };
   assert.equal(W.reachable(rx), true);
@@ -371,4 +372,52 @@ test("an installer's files checked against their MD5 lists: progress, damaged, C
   assert.equal(W.verifyAt({ ...x, state: 'receiving' }), '');
   // Away beats damaged: the drive comes first.
   assert.equal(W.look({ ...bad, drive: { label: 'SATA1TB', connected: false } }).plain, 'Drive not connected');
+});
+
+test('a setup added to an installed app: its upload, then its installer runs next', () => {
+  const played = app({ phase: 'play', target: 'pfx/drive_c/G/g.exe', installers: ['setup.exe'] });
+  const doc = { streaming: true, local: true };
+  assert.equal(W.canAddSetup(played, doc), true);
+  assert.equal(W.canAddSetup(played, { ...doc, local: false }), false, 'only from the home network');
+  assert.equal(W.canAddSetup(app(), doc), false, 'its own installer runs first');
+  assert.equal(W.canAddSetup(app({ source: 'folder', phase: 'play' }), doc), false, 'a portable app installs nothing');
+  assert.equal(W.canAddSetup({ ...played, running: true }, doc), false);
+  assert.equal(W.canAddSetup({ ...played, job: { kind: 'scan' } }, doc), false);
+  assert.equal(W.canAddSetup({ ...played, files_disk: '/var/mnt/G', files_drive: { label: 'G', connected: false } }, doc), false, "its installers' drive is away");
+
+  const adding = { folder: 'added-2', bytes: 60e6, received: 15e6, installer: 'added-2/Runtime/setup.exe',
+    files: [{ path: 'added-2/Runtime/setup.exe', size: 58e6, received: 15e6 }, { path: 'added-2/Runtime/data.bin', size: 2e6, received: 0 }] };
+  const x = { ...played, adding };
+  assert.equal(W.canAddSetup(x, doc), false, 'one at a time');
+  assert.equal(W.adding(played), null);
+  const ad = W.adding(x);
+  assert.deepEqual([ad.name, ad.installer, ad.files.map((f) => f.path)], ['setup.exe', 'Runtime/setup.exe', ['Runtime/setup.exe', 'Runtime/data.bin']], 'as they were chosen, less the folder');
+  assert.equal(W.upload(x).setup, true);
+  assert.equal(W.upload(played), null);
+  assert.equal(W.upload(app({ state: 'receiving' })).setup, false);
+
+  let L = W.look(x, { active: true, rate: 4e6 });
+  assert.deepEqual([L.plain, L.bar.value, L.bar.text, L.line], ['Adding a setup', 25, '15 of 60 MB · 4.0 MB/s', "Uploading setup.exe. Keep this page open until it's done."]);
+  L = W.look(x);
+  assert.deepEqual([L.plain, L.line, L.warm], ['Setup paused', 'Choose the same folder to go on with setup.exe, or cancel it.', false]);
+  const one = { ...played, adding: { folder: 'added-1', bytes: 5, received: 5, installer: 'added-1/vc.exe', files: [{ path: 'added-1/vc.exe', size: 5, received: 5 }] } };
+  assert.deepEqual([W.look(one).plain, W.look(one).line], ['Setup uploaded', 'VaporOS adds vc.exe next.']);
+  assert.equal(W.look({ ...one, adding: { ...one.adding, received: 0, files: [{ path: 'added-1/vc.exe', size: 5, received: 0 }] } }).line, 'Choose the same file to go on with vc.exe, or cancel it.');
+  assert.equal(W.look(x, { active: false, error: 'The drive is out of space.' }).line, 'The drive is out of space.');
+  assert.deepEqual(W.rowLine({ apps: [x] }), ['1 app · adding a setup to Heroes 3', 'hot']);
+
+  // Once added, its installer is the one the tile runs: no check of the
+  // app's own files holds it back.
+  const next = { ...played, phase: 'install', installer: 'added-1/vc_redist.x64.exe', installers: ['setup.exe', 'added-1/vc_redist.x64.exe'], checked: 'damaged', damaged: ['a.bin'] };
+  assert.equal(W.addedSetup(next), true);
+  assert.equal(W.addedSetup(played), false);
+  assert.equal(W.addedSetup({ installer: 'added-0/x.exe' }), false);
+  L = W.look(next);
+  assert.deepEqual([L.fault, L.plain, L.line], [false, 'Ready to install', 'Start Heroes 3 in Steam to run vc_redist.x64.exe in your stream.']);
+  assert.equal(L.hint, "It installs into Heroes 3's own Windows. When it closes, Heroes 3 starts as before.");
+  assert.equal(W.canStart(next, doc), true);
+  assert.equal(W.canStart({ ...next, checked: '' }, doc), true);
+  assert.equal(W.verifyAt({ ...next, files: [{ path: 'a.md5', size: 10, received: 10 }] }), 'details');
+  assert.equal(W.look({ ...next, installer: 'setup.exe' }).fault, true, "the app's own installer still waits for its files");
+  assert.match(confirmCopy('app-setup-cancel', { name: 'Heroes 3', label: 'vc.exe' }).body, /received of vc\.exe is deleted\. Heroes 3 stays/);
 });

@@ -129,9 +129,14 @@ func applyScan(x *App, res *ScanResult, now string, mode scanMode) {
 			return // stays in install: the tile's next start runs the installer again
 		}
 		x.Phase = PhasePlay
+		kept := slices.ContainsFunc(x.Candidates, func(c Candidate) bool { return c.Target == x.Target })
+		if kept && containsPath(x.Added, x.Installer) {
+			// A setup added later ran: the program picked before stays.
+			return
+		}
 		if c, ok := AutoPick(found, true); ok {
 			pick(c)
-		} else if !slices.ContainsFunc(x.Candidates, func(c Candidate) bool { return c.Target == x.Target }) {
+		} else if !kept {
 			x.Target, x.Workdir, x.Args = "", "", []string{}
 		}
 	case scanPortable:
@@ -485,10 +490,8 @@ func (s *Service) orphan(f gamedrive.Place, id string) {
 	s.purge(f, name)
 }
 
-// collect removes each app that received nothing for 7 days: the newest
-// modification time of its files, else its creation. An app whose files'
-// drive is not there, or whose files cannot be read, is kept: its age is
-// not known.
+// collect removes each app that received nothing for 7 days, and drops
+// each setup being added that did (abandoned).
 func (s *Service) collect() {
 	s.mu.Lock()
 	r, err := s.load()
@@ -501,53 +504,61 @@ func (s *Service) collect() {
 		}
 	}
 	s.mu.Unlock()
-	if len(list) == 0 {
-		return
-	}
 	ms, err := s.mounts()
 	if err != nil {
 		return
 	}
 	for _, a := range list {
-		newest, err := time.Parse(time.RFC3339, a.Created)
-		if err != nil {
+		if !s.abandoned(ms, a, a.Created, a.Files) {
 			continue
-		}
-		if _, err := LocateFiles(ms, a); err != nil {
-			continue
-		}
-		p, err := a.FilesPlace()
-		if err != nil {
-			continue
-		}
-		known := true
-		for _, f := range a.Files {
-			for _, rel := range []string{filesRel(p, f.Path), filesRel(p, f.Path) + partSuffix} {
-				mt, err := modTime(p.Base, rel)
-				switch {
-				case err == nil && mt.After(newest):
-					newest = mt
-				case err != nil && !errors.Is(err, fs.ErrNotExist):
-					known = false
-				}
-			}
-		}
-		if !known || s.now().Sub(newest) < abandonAfter {
-			continue
-		}
-		// A chunk under way is no abandoned upload: the next look decides.
-		s.mu.Lock()
-		st := s.states[a.ID]
-		s.mu.Unlock()
-		if st != nil {
-			if !st.up.TryLock() {
-				continue
-			}
-			st.up.Unlock()
 		}
 		log.Printf("apps: %s: nothing received for %v; removing it", a.ID, abandonAfter)
 		if err := s.Remove(a.ID); err != nil {
 			log.Printf("apps: %s: %v", a.ID, err)
 		}
 	}
+	s.collectAdding(ms)
+}
+
+// abandoned reports whether an upload of a's (files, begun at created)
+// received nothing for 7 days: the newest modification time of its files
+// and parts, else its beginning. One whose files' drive is not there,
+// whose files cannot be read or which has a chunk under way is not.
+func (s *Service) abandoned(ms []gamedrive.Mount, a *App, created string, files []File) bool {
+	newest, err := time.Parse(time.RFC3339, created)
+	if err != nil {
+		return false
+	}
+	if _, err := LocateFiles(ms, a); err != nil {
+		return false
+	}
+	p, err := a.FilesPlace()
+	if err != nil {
+		return false
+	}
+	for _, f := range files {
+		for _, rel := range []string{filesRel(p, f.Path), filesRel(p, f.Path) + partSuffix} {
+			mt, err := modTime(p.Base, rel)
+			switch {
+			case err == nil && mt.After(newest):
+				newest = mt
+			case err != nil && !errors.Is(err, fs.ErrNotExist):
+				return false
+			}
+		}
+	}
+	if s.now().Sub(newest) < abandonAfter {
+		return false
+	}
+	// A chunk under way is no abandoned upload: the next look decides.
+	s.mu.Lock()
+	st := s.states[a.ID]
+	s.mu.Unlock()
+	if st != nil {
+		if !st.up.TryLock() {
+			return false
+		}
+		st.up.Unlock()
+	}
+	return true
 }

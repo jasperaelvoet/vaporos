@@ -110,17 +110,7 @@ func (s *Service) Add(req AddRequest) (*App, error) {
 	s.mu.Lock()
 	var a *App
 	_, err = s.change(func(r *Record) error {
-		receiving := 0
-		var lack int64
-		for _, x := range r.Apps {
-			if x.State != StateReceiving {
-				continue
-			}
-			receiving++
-			if x.FilesDisk == filesDisk {
-				lack += s.lackLocked(x)
-			}
-		}
+		receiving, lack := s.uploadsLocked(r, filesDisk)
 		if receiving >= maxReceiving {
 			return refuse(409, "too-many")
 		}
@@ -200,18 +190,67 @@ func (s *Service) Add(req AddRequest) (*App, error) {
 	return a, nil
 }
 
-// lackLocked is what x still lacks of its files. Under s.mu.
+// uploadsLocked counts the uploads under way, apps receiving and setups
+// being added alike, and what those on the drive disk still lack. Under
+// s.mu.
+func (s *Service) uploadsLocked(r *Record, disk string) (n int, lack int64) {
+	for _, x := range r.Apps {
+		if x.State != StateReceiving && x.Adding == nil {
+			continue
+		}
+		n++
+		if x.FilesDisk == disk {
+			lack += s.lackLocked(x)
+		}
+	}
+	return n, lack
+}
+
+// lackLocked is what x still lacks of the files it receives. Under s.mu.
 func (s *Service) lackLocked(x *App) int64 {
 	var lack int64
 	st := s.states[x.ID]
-	for i, f := range x.Files {
-		var got int64
-		if st != nil && i < len(st.received) {
-			got = st.received[i]
+	count := func(files []File, rec []int64) {
+		for i, f := range files {
+			var got int64
+			if i < len(rec) {
+				got = rec[i]
+			}
+			lack += max(f.Size-got, 0)
 		}
-		lack += max(f.Size-got, 0)
+	}
+	var rec, addRec []int64
+	if st != nil {
+		rec, addRec = st.received, st.addReceived
+	}
+	if x.State == StateReceiving {
+		count(x.Files, rec)
+	}
+	if x.Adding != nil {
+		count(x.Adding.Files, addRec)
 	}
 	return lack
+}
+
+// uploading is the files a is receiving: its own (setup false), or the
+// setup's being added to it, nil when none is.
+func (a *App) uploading(setup bool) []File {
+	if !setup {
+		return a.Files
+	}
+	if a.Adding == nil {
+		return nil
+	}
+	return a.Adding.Files
+}
+
+// rec is what each file of an upload has received: the app's own, or the
+// added setup's.
+func (st *appState) rec(setup bool) *[]int64 {
+	if setup {
+		return &st.addReceived
+	}
+	return &st.received
 }
 
 // makeRoot makes a's root as vapor's: the root 0700, the folders above
@@ -287,6 +326,15 @@ func normalDisk(disk string) string {
 // Chunk writes body at offset into file n of app id (docs/CONTRACTS.md
 // "Apps", Uploads) and answers what that file has received.
 func (s *Service) Chunk(id string, n int, offset int64, body io.Reader) (int64, error) {
+	return s.chunk(id, false, n, offset, body)
+}
+
+// ChunkSetup is Chunk for file n of the setup being added to app id.
+func (s *Service) ChunkSetup(id string, n int, offset int64, body io.Reader) (int64, error) {
+	return s.chunk(id, true, n, offset, body)
+}
+
+func (s *Service) chunk(id string, setup bool, n int, offset int64, body io.Reader) (int64, error) {
 	s.mu.Lock()
 	r, err := s.load()
 	if err != nil {
@@ -301,12 +349,17 @@ func (s *Service) Chunk(id string, n int, offset int64, body io.Reader) (int64, 
 		}
 		return 0, &apiError{404, map[string]any{"error": "no such app"}}
 	}
-	if n < 0 || n >= len(a.Files) {
+	if setup && a.Adding == nil {
+		s.mu.Unlock()
+		return 0, refuse(409, "no-setup")
+	}
+	files := slices.Clone(a.uploading(setup))
+	if n < 0 || n >= len(files) {
 		s.mu.Unlock()
 		return 0, &apiError{404, map[string]any{"error": "no such file"}}
 	}
-	size := a.Files[n].Size
-	if a.State != StateReceiving {
+	size := files[n].Size
+	if !setup && a.State != StateReceiving {
 		s.mu.Unlock()
 		if offset == size {
 			return size, nil
@@ -318,7 +371,7 @@ func (s *Service) Chunk(id string, n int, offset int64, body io.Reader) (int64, 
 	case "remove":
 		s.mu.Unlock()
 		return 0, &apiError{410, map[string]any{"error": "this app was removed"}}
-	case "add":
+	case "add", "setup":
 		s.mu.Unlock()
 		return 0, refuse(409, "busy")
 	}
@@ -334,22 +387,36 @@ func (s *Service) Chunk(id string, n int, offset int64, body io.Reader) (int64, 
 	switch op {
 	case "remove":
 		return 0, &apiError{410, map[string]any{"error": "this app was removed"}}
-	case "finish", "add":
+	case "finish", "add", "setup":
 		return 0, refuse(409, "busy")
 	}
-	got, err := s.received(id, n)
+	if setup {
+		// The setup this chunk is for: one cancelled while it waited is gone.
+		s.mu.Lock()
+		var cur *App
+		if r, err := s.load(); err == nil {
+			cur = r.Find(id)
+		}
+		same := cur != nil && cur.Adding != nil && cur.Adding.Created == a.Adding.Created &&
+			slices.Equal(cur.Adding.Files, files)
+		s.mu.Unlock()
+		if !same {
+			return 0, refuse(409, "no-setup")
+		}
+	}
+	got, err := s.received(id, setup, n)
 	if err != nil {
 		return 0, err
 	}
 	if got == size && size > 0 {
 		// Every byte is there: a rename that failed, or vosd stopping
 		// before it, is done now.
-		if err := s.completeAt(a, n); isRefusal(err, "incomplete") {
+		if err := s.completeAt(a, files[n]); isRefusal(err, "incomplete") {
 			// What was kept is not what the drive holds: ask it again.
 			s.mu.Lock()
-			st.received = nil
+			*st.rec(setup) = nil
 			s.mu.Unlock()
-			if got, err = s.received(id, n); err != nil {
+			if got, err = s.received(id, setup, n); err != nil {
 				return 0, err
 			}
 		} else if err != nil {
@@ -391,11 +458,11 @@ func (s *Service) Chunk(id string, n int, offset int64, body io.Reader) (int64, 
 	if err != nil {
 		return 0, err
 	}
-	final := filesRel(p, a.Files[n].Path)
+	final := filesRel(p, files[n].Path)
 	part := final + partSuffix
 	// A complete file is never opened again as a new part and written over.
 	if done, err := fileSize(p.Base, final); err == nil && done == size {
-		s.setReceived(id, n, size)
+		s.setReceived(id, setup, n, size)
 		return 0, &apiError{409, map[string]any{"received": size}}
 	}
 	// No folder is made here: makeRoot made them, and a drive unmounted
@@ -415,11 +482,11 @@ func (s *Service) Chunk(id string, n int, offset int64, body io.Reader) (int64, 
 	if fi.Size() != offset {
 		have := min(fi.Size(), size)
 		if have == size {
-			if err := s.completeAt(a, n); err != nil {
+			if err := s.completeAt(a, files[n]); err != nil {
 				return 0, err
 			}
 		}
-		s.setReceived(id, n, have)
+		s.setReceived(id, setup, n, have)
 		return 0, &apiError{409, map[string]any{"received": have}}
 	}
 	_, werr := f.WriteAt(buf, offset)
@@ -446,7 +513,7 @@ func (s *Service) Chunk(id string, n int, offset int64, body io.Reader) (int64, 
 			return 0, fmt.Errorf("completing %s: %w", final, err)
 		}
 	}
-	s.setReceived(id, n, now)
+	s.setReceived(id, setup, n, now)
 	s.mu.Lock()
 	s.chunkAt = s.now()
 	tell := now == size || s.chunkAt.Sub(s.tellAt) >= progressGap
@@ -460,9 +527,9 @@ func (s *Service) Chunk(id string, n int, offset int64, body io.Reader) (int64, 
 	return now, nil
 }
 
-// received is what file n of app id has, read from the drive the first
-// time.
-func (s *Service) received(id string, n int) (int64, error) {
+// received is what file n of app id (of the setup being added to it) has,
+// read from the drive the first time.
+func (s *Service) received(id string, setup bool, n int) (int64, error) {
 	s.mu.Lock()
 	r, err := s.load()
 	if err != nil {
@@ -471,12 +538,20 @@ func (s *Service) received(id string, n int) (int64, error) {
 	}
 	a := r.Find(id)
 	st := s.state(id)
-	if a == nil || n >= len(a.Files) {
+	if a == nil {
 		s.mu.Unlock()
 		return 0, &apiError{410, map[string]any{"error": "this app was removed"}}
 	}
-	if st.received != nil && len(st.received) == len(a.Files) {
-		got := st.received[n]
+	files := slices.Clone(a.uploading(setup))
+	if n >= len(files) {
+		s.mu.Unlock()
+		if setup {
+			return 0, refuse(409, "no-setup")
+		}
+		return 0, &apiError{410, map[string]any{"error": "this app was removed"}}
+	}
+	if have := *st.rec(setup); have != nil && len(have) == len(files) {
+		got := have[n]
 		s.mu.Unlock()
 		return got, nil
 	}
@@ -486,7 +561,7 @@ func (s *Service) received(id string, n int) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	rec, err := s.readReceived(a, ms)
+	rec, err := s.readReceived(a, files, ms)
 	if err != nil {
 		if code := gamedrive.CodeOf(err); code == CodeNotConnected || code == CodeFilesMissing {
 			return 0, refuse(409, code)
@@ -494,14 +569,14 @@ func (s *Service) received(id string, n int) (int64, error) {
 		return 0, err
 	}
 	s.mu.Lock()
-	st.received = rec
+	*st.rec(setup) = rec
 	s.mu.Unlock()
 	return rec[n], nil
 }
 
-// completeAt makes file n of a complete on the drive (completePart), after
+// completeAt makes a's file f complete on the drive (completePart), after
 // the place's judgement.
-func (s *Service) completeAt(a *App, n int) error {
+func (s *Service) completeAt(a *App, f File) error {
 	ms, err := s.mounts()
 	if err != nil {
 		return err
@@ -516,7 +591,7 @@ func (s *Service) completeAt(a *App, n int) error {
 	if err != nil {
 		return err
 	}
-	return completePart(p, a.Files[n])
+	return completePart(p, f)
 }
 
 // completePart makes sure f is at its path: a .vos-part that holds every
@@ -559,11 +634,11 @@ func completePart(p gamedrive.Place, f File) error {
 	return nil
 }
 
-func (s *Service) setReceived(id string, n int, got int64) {
+func (s *Service) setReceived(id string, setup bool, n int, got int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if st := s.states[id]; st != nil && n < len(st.received) {
-		st.received[n] = got
+	if st := s.states[id]; st != nil && n < len(*st.rec(setup)) {
+		(*st.rec(setup))[n] = got
 	}
 }
 
@@ -594,7 +669,7 @@ func (s *Service) Finish(id string) (*App, error) {
 	s.mu.Unlock()
 
 	a = a.Clone()
-	if err := s.complete(id, a, st); err != nil {
+	if err := s.complete(id, a, false, st); err != nil {
 		s.mu.Lock()
 		st.received = nil // read from the drive again next time
 		s.mu.Unlock()
@@ -664,16 +739,18 @@ func (s *Service) Finish(id string) (*App, error) {
 }
 
 // complete is Finish's check, with no chunk running (st.up held): every
-// file of a has all its bytes, and is at its path on the drive.
-func (s *Service) complete(id string, a *App, st *appState) error {
+// file a receives (its own, or the added setup's) has all its bytes, and
+// is at its path on the drive.
+func (s *Service) complete(id string, a *App, setup bool, st *appState) error {
 	st.up.Lock()
 	defer st.up.Unlock()
-	for i := range a.Files {
-		got, err := s.received(id, i)
+	files := a.uploading(setup)
+	for i := range files {
+		got, err := s.received(id, setup, i)
 		if err != nil {
 			return err
 		}
-		if got < a.Files[i].Size {
+		if got < files[i].Size {
 			return refuse(409, "incomplete")
 		}
 	}
@@ -691,7 +768,7 @@ func (s *Service) complete(id string, a *App, st *appState) error {
 	if err != nil {
 		return err
 	}
-	for _, f := range a.Files {
+	for _, f := range files {
 		if err := completePart(p, f); err != nil {
 			return err
 		}
@@ -925,14 +1002,14 @@ func (s *Service) repair() {
 		}
 	}
 	s.mu.Unlock()
-	if len(list) == 0 {
-		return
-	}
 	ms, err := s.mounts()
 	for _, a := range list {
 		if err != nil || !s.repairOne(ms, a) {
 			s.end(a.ID)
 		}
+	}
+	if err == nil {
+		s.repairAdding(ms)
 	}
 }
 

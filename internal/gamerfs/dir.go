@@ -33,6 +33,16 @@ func Remove(root, rel string) error {
 	return remove(root, parts)
 }
 
+// RemoveDir removes the empty directory rel beneath root. A file or a
+// symlink there is an error, as is a directory that holds anything.
+func RemoveDir(root, rel string) error {
+	parts, err := split(root, rel, false)
+	if err != nil {
+		return err
+	}
+	return removeDir(root, parts)
+}
+
 // OpenOrCreate opens the regular file rel beneath root for reading, first
 // creating it empty, owned by uid:gid (-1 leaves that part as the caller's)
 // with mode perm, when it is missing. Its directory must exist. It is how

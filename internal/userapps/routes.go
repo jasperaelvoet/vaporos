@@ -29,6 +29,10 @@ func (s *Service) register(srv router) {
 	srv.Handle("POST", "/apps/restart-steam", api.Authed, s.handleRestartSteam)
 	srv.Handle("PUT", "/apps/{id}/files/{n}", api.Authed, s.handleChunk)
 	srv.Handle("POST", "/apps/{id}/finish", api.Authed, s.handleFinish)
+	srv.Handle("POST", "/apps/{id}/setup", api.Authed, s.handleSetup)
+	srv.Handle("PUT", "/apps/{id}/setup/files/{n}", api.Authed, s.handleSetupChunk)
+	srv.Handle("POST", "/apps/{id}/setup/finish", api.Authed, s.handleSetupFinish)
+	srv.Handle("DELETE", "/apps/{id}/setup", api.Authed, s.handleSetupCancel)
 	srv.Handle("PUT", "/apps/{id}", api.Authed, s.handleChange)
 	srv.Handle("POST", "/apps/{id}/scan", api.Authed, s.handleScan)
 	srv.Handle("POST", "/apps/{id}/verify", api.Authed, s.handleVerify)
@@ -107,7 +111,48 @@ func (s *Service) handleAdd(w http.ResponseWriter, r *http.Request) {
 	s.answerApp(w, r, http.StatusCreated, a.ID)
 }
 
-func (s *Service) handleChunk(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleChunk(w http.ResponseWriter, r *http.Request) { s.serveChunk(w, r, false) }
+
+func (s *Service) handleSetupChunk(w http.ResponseWriter, r *http.Request) { s.serveChunk(w, r, true) }
+
+func (s *Service) handleSetup(w http.ResponseWriter, r *http.Request) {
+	if !localOnly(w, r) {
+		return
+	}
+	var req SetupRequest
+	if err := api.ReadJSON(r, &req); err != nil {
+		api.Error(w, http.StatusBadRequest, "%v", err)
+		return
+	}
+	a, err := s.AddSetup(r.PathValue("id"), req)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.answerApp(w, r, http.StatusCreated, a.ID)
+}
+
+func (s *Service) handleSetupFinish(w http.ResponseWriter, r *http.Request) {
+	a, err := s.FinishSetup(r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.answerApp(w, r, http.StatusOK, a.ID)
+}
+
+func (s *Service) handleSetupCancel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.CancelSetup(id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.answerApp(w, r, http.StatusOK, id)
+}
+
+// serveChunk is PUT /apps/{id}/files/{n} and, for the setup being added,
+// PUT /apps/{id}/setup/files/{n}.
+func (s *Service) serveChunk(w http.ResponseWriter, r *http.Request, setup bool) {
 	if !localOnly(w, r) {
 		return
 	}
@@ -132,7 +177,7 @@ func (s *Service) handleChunk(w http.ResponseWriter, r *http.Request) {
 	// A stalled body must not hold the app's upload lock, which Remove and
 	// Finish wait for; net/http resets the deadline for the next request.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(chunkReadTimeout))
-	got, err := s.Chunk(r.PathValue("id"), n, offset, http.MaxBytesReader(w, r.Body, maxChunk))
+	got, err := s.chunk(r.PathValue("id"), setup, n, offset, http.MaxBytesReader(w, r.Body, maxChunk))
 	if err != nil {
 		s.fail(w, r, err)
 		return

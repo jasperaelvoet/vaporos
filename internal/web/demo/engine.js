@@ -3223,6 +3223,74 @@ function appRankInstallers(source, files) {
   return out;
 }
 
+// appSetupIn is userapps.SetupIn: a setup's request as the record holds
+// it in the folder top, {files, inst} or {error}. The rules come first,
+// in the request's own paths.
+function appSetupIn(v, top) {
+  const own = (v.files || []).map((f) => ({ path: f.path, size: f.size }));
+  let inst = asStr(v.installer);
+  const list = appRankInstallers('installer', own);
+  if (inst !== '' && !list.includes(inst)) {
+    return { error: appCheckFiles('installer', own, inst) || `${goQuote(inst)} is not an installer VaporOS can run` };
+  }
+  if (!list.length) {
+    return { error: own.length ? 'no installer: none of the files is an .exe or .msi VaporOS can run' : '1 to 4096 files' };
+  }
+  if (inst === '') inst = list[0];
+  const error = appCheckFiles('installer', own, inst);
+  if (error) return { error };
+  const deep = own.find((f) => f.path.split('/').length + 1 > 16);
+  if (deep) return { error: `${goQuote(deep.path)} is more than 15 folders deep` };
+  return { files: own.map((f) => ({ path: top + '/' + f.path, size: f.size })), inst: top + '/' + inst };
+}
+
+// appUploads counts the uploads under way, apps receiving and setups
+// being added alike, and what those on disk still lack.
+function appUploads(e, disk) {
+  let n = 0;
+  let lack = 0;
+  for (const x of appList(e.doc('apps'))) {
+    const ad = x.adding ? asObj(x.adding) : null;
+    if (x.state !== 'receiving' && !ad) continue;
+    n++;
+    if (appFilesDisk(x) !== disk) continue;
+    if (x.state === 'receiving') lack += Math.max(asNum(x.bytes) - asNum(x.received), 0);
+    if (ad) lack += Math.max(asNum(ad.bytes) - asNum(ad.received), 0);
+  }
+  return { n, lack };
+}
+
+// appChunk is a chunk of an app's own file, or of the setup being added
+// to it.
+function appChunk(e, r, setup) {
+  const ct = asStr(r.headers['content-type']).split(';')[0].trim().toLowerCase();
+  if (ct !== 'application/octet-stream') return fail(415, 'send the bytes as application/octet-stream');
+  const len = bodyLen(r.body);
+  if (len > APP_MAX_CHUNK) return fail(413, 'a chunk is at most 16 MiB');
+  const n = goInt(r.params.n);
+  if (!(n >= 0)) return fail(404, 'no such file');
+  const offset = goInt(r.query.get('offset'));
+  if (!(offset >= 0)) return fail(400, 'offset must be the bytes already received');
+  const x = findApp(e, r.params.id);
+  if (!x) return e.w.appsGone[r.params.id] ? fail(410, 'this app was removed') : appMissing();
+  if (setup && !x.adding) return appRefuse(409, 'no-setup');
+  const up = setup ? asObj(x.adding) : x; // what counts the bytes
+  const files = asList(up.files);
+  if (n >= files.length) return fail(404, 'no such file');
+  const file = asObj(files[n]);
+  const size = asNum(file.size);
+  const got = asNum(file.received);
+  if (!setup && x.state !== 'receiving') return offset === size ? { received: size } : jsonAnswer(409, { received: size });
+  if (offset !== got) return jsonAnswer(409, { received: got });
+  if (offset + len > size) return fail(400, "these bytes go past the file's size");
+  if (len === 0) return { received: got };
+  if (asObj(appFilesDrive(x)).connected !== true) return appRefuse(409, 'drive-not-connected');
+  file.received = got + len;
+  up.received = asNum(up.received) + len;
+  appsChanged(e);
+  return { received: file.received };
+}
+
 // normalizeDisk is gamedrive.Normalize.
 function normalizeDisk(d) {
   if (d === '/state') return '/var';
@@ -3455,13 +3523,7 @@ const APPS = [
     }
     const doc = this.doc('apps');
     const total = files.reduce((n, f) => n + f.size, 0);
-    let receiving = 0;
-    let lack = 0;
-    for (const x of appList(doc)) {
-      if (x.state !== 'receiving') continue;
-      receiving++;
-      if (appFilesDisk(x) === filesDisk) lack += Math.max(asNum(x.bytes) - asNum(x.received), 0);
-    }
+    const { n: receiving, lack } = appUploads(this, filesDisk);
     if (receiving >= Math.max(asNum(asObj(doc.limits).receiving), 1)) return appRefuse(409, 'too-many');
     if (doc.proton !== true) return appRefuse(409, 'no-proton');
     if (place.ok !== true) return jsonAnswer(409, { reason: 'drive', disk });
@@ -3477,7 +3539,7 @@ const APPS = [
       state: 'receiving', phase: appInstalls(source) ? 'install' : 'play', error: '',
       files: files.map((f) => ({ path: f.path, size: f.size, received: 0 })), bytes: total, received: 0,
       installer: inst, installers, checked: '', damaged: [], target: '', workdir: '', args: [], candidates: [], used: 0,
-      steam: { status: 'pending' }, running: false, job: null,
+      steam: { status: 'pending' }, running: false, job: null, adding: null,
     };
     doc.apps = [...asList(doc.apps), x];
     filesPlace.free = Math.max(asNum(filesPlace.free) - total, 0);
@@ -3492,30 +3554,72 @@ const APPS = [
     return { restarting };
   }],
   ['PUT', '/apps/{id}/files/{n}', AUTHED, function (r) {
-    const ct = asStr(r.headers['content-type']).split(';')[0].trim().toLowerCase();
-    if (ct !== 'application/octet-stream') return fail(415, 'send the bytes as application/octet-stream');
-    const len = bodyLen(r.body);
-    if (len > APP_MAX_CHUNK) return fail(413, 'a chunk is at most 16 MiB');
-    const n = goInt(r.params.n);
-    if (!(n >= 0)) return fail(404, 'no such file');
-    const offset = goInt(r.query.get('offset'));
-    if (!(offset >= 0)) return fail(400, 'offset must be the bytes already received');
+    return appChunk(this, r, false);
+  }],
+  ['PUT', '/apps/{id}/setup/files/{n}', AUTHED, function (r) {
+    return appChunk(this, r, true);
+  }],
+  ['POST', '/apps/{id}/setup', AUTHED, function (r) {
+    const b = readJSON(r.body, { files: 'files', installer: 'string' });
+    if (b.error) return fail(400, b.error);
     const x = findApp(this, r.params.id);
-    if (!x) return this.w.appsGone[r.params.id] ? fail(410, 'this app was removed') : appMissing();
-    const files = asList(x.files);
-    if (n >= files.length) return fail(404, 'no such file');
-    const file = asObj(files[n]);
-    const size = asNum(file.size);
-    const got = asNum(file.received);
-    if (x.state !== 'receiving') return offset === size ? { received: size } : jsonAnswer(409, { received: size });
-    if (offset !== got) return jsonAnswer(409, { received: got });
-    if (offset + len > size) return fail(400, "these bytes go past the file's size");
-    if (len === 0) return { received: got };
-    if (asObj(appFilesDrive(x)).connected !== true) return appRefuse(409, 'drive-not-connected');
-    file.received = got + len;
-    x.received = asNum(x.received) + len;
+    if (!x) return appMissing();
+    if (!appInstalls(asStr(x.source))) return fail(400, `${asStr(x.name)} has no installer: only an app that installs takes a setup`);
+    if (x.state !== 'ready') return appRefuse(409, 'not-ready');
+    if (x.adding) return appRefuse(409, 'adding');
+    const bad = appSetupIn(b.v, 'added-999');
+    if (bad.error) return fail(400, bad.error);
+    const doc = this.doc('apps');
+    const filesDisk = appFilesDisk(x);
+    const place = findPlace(this, filesDisk);
+    const { n: receiving, lack } = appUploads(this, filesDisk);
+    if (appBusy(x)) return appRefuse(409, 'busy');
+    if (asObj(appFilesDrive(x)).connected !== true || !place) return appRefuse(409, 'drive-not-connected');
+    if (receiving >= Math.max(asNum(asObj(doc.limits).receiving), 1)) return appRefuse(409, 'too-many');
+    let top = '';
+    for (let n = 1; top === ''; n++) {
+      top = `added-${n}`;
+      if (asList(x.installers).some((p) => asStr(p).startsWith(top + '/'))) top = '';
+    }
+    const { files, inst } = appSetupIn(b.v, top);
+    const total = files.reduce((n, f) => n + f.size, 0);
+    const need = total + lack;
+    const free = asNum(place.free);
+    if (need > free) return jsonAnswer(507, { code: 'no-space', need, free, disk: filesDisk });
+    x.adding = { folder: top, files: files.map((f) => ({ path: f.path, size: f.size, received: 0 })), bytes: total, received: 0, installer: inst };
+    place.free = Math.max(asNum(place.free) - total, 0);
     appsChanged(this);
-    return { received: file.received };
+    return jsonAnswer(201, x);
+  }],
+  ['POST', '/apps/{id}/setup/finish', AUTHED, function (r) {
+    const x = findApp(this, r.params.id);
+    if (!x) return appMissing();
+    if (!x.adding) return x;
+    if (appBusy(x)) return appRefuse(409, 'busy');
+    const ad = asObj(x.adding);
+    const files = asList(ad.files).map(asObj);
+    if (files.some((f) => asNum(f.received) < asNum(f.size))) return appRefuse(409, 'incomplete');
+    const inst = asStr(ad.installer);
+    const more = appRankInstallers('installer', files.map((f) => ({ path: asStr(f.path), size: asNum(f.size) }))).filter((p) => p !== inst);
+    x.installers = [...asList(x.installers), inst, ...more];
+    x.installer = inst;
+    x.adding = null;
+    x.phase = 'install';
+    x.error = '';
+    x.used = asNum(x.used) + asNum(ad.bytes);
+    appsChanged(this);
+    return x;
+  }],
+  ['DELETE', '/apps/{id}/setup', AUTHED, function (r) {
+    const x = findApp(this, r.params.id);
+    if (!x) return appMissing();
+    if (!x.adding) return appRefuse(409, 'no-setup');
+    if (appBusy(x)) return appRefuse(409, 'busy');
+    const place = findPlace(this, appFilesDisk(x));
+    if (place) place.free = asNum(place.free) + asNum(asObj(x.adding).bytes);
+    x.adding = null;
+    appsChanged(this);
+    return x;
   }],
   ['POST', '/apps/{id}/finish', AUTHED, function (r) {
     const x = findApp(this, r.params.id);

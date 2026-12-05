@@ -220,18 +220,30 @@ func installRun(a *App, root string) ([]string, string, error) {
 			return nil, "", err
 		}
 	}
-	switch a.Checked {
-	case CheckedDamaged:
-		return nil, "", refusal(CodeDamaged, "%s's files do not match their checksums: %s", a.ID, strings.Join(a.Damaged, ", "))
-	case CheckedNone:
-		return nil, "", refusal(CodeVerifying, "%s's files have not been checked yet", a.ID)
+	// A setup added later (Adding a setup) is no part of the check, and
+	// installs about what its own files take.
+	files := a.Files
+	if top := AddedFolder(a.Installer); top != "" && containsPath(a.Added, a.Installer) {
+		files = nil
+		for _, f := range a.Added {
+			if AddedFolder(f.Path) == top {
+				files = append(files, f)
+			}
+		}
+	} else {
+		switch a.Checked {
+		case CheckedDamaged:
+			return nil, "", refusal(CodeDamaged, "%s's files do not match their checksums: %s", a.ID, strings.Join(a.Damaged, ", "))
+		case CheckedNone:
+			return nil, "", refusal(CodeVerifying, "%s's files have not been checked yet", a.ID)
+		}
 	}
 	p, err := a.Place()
 	if err != nil {
 		return nil, "", err
 	}
 	var need int64
-	for _, f := range a.Files {
+	for _, f := range files {
 		need += f.Size
 	}
 	if free, err := hookFree(root); err == nil && int64(min(free, 1<<62)) < Reserve(p.System)+need {

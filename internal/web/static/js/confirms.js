@@ -34,6 +34,7 @@ export const CONFIRMS = {
   discard: { title: 'Discard changes?', body: "What you typed here isn't saved yet.", confirm: 'Discard', tone: 'danger' },
   'app-remove': { title: 'Remove <name>?', body: 'Its folder on <drive> is deleted, saves included (<size>). Its tile leaves Steam once Steam restarts.', confirm: 'Remove', tone: 'danger' },
   'app-remove-split': { title: 'Remove <name>?', body: 'Its folders on <drive> and <files> are deleted, saves included (<size>). Its tile leaves Steam once Steam restarts.', confirm: 'Remove', tone: 'danger' },
+  'app-setup-cancel': { title: 'Cancel this setup?', body: 'What VaporOS received of <label> is deleted. <name> stays as it is.', confirm: 'Cancel setup', cancel: 'Keep it', tone: 'danger' },
   'restart-steam': { title: 'Restart Steam?', body: "Steam reloads and the picture goes dark for a moment, then new tiles show. Steam's power menu has Restart Steam too.", confirm: 'Restart Steam' },
 };
 

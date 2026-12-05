@@ -2074,7 +2074,10 @@ game drive, and its own Steam shortcut, owned by `apps`, an owner built into
 `vos` (no extension, nothing to mount) and run with Steam's default
 compatibility tool, CachyOS Proton. The tile's first start runs the
 installer under Proton in the streamed session; VaporOS then looks at what
-got installed, and from then on the tile starts the installed program. Not
+got installed, and from then on the tile starts the installed program. A
+setup the installed program still needs (a runtime, a patch, a mod's
+installer) is added to the app later and runs in its prefix the same way
+(*Adding a setup*). Not
 done: native Linux programs, Steam art, a download from a URL or a copy from
 a USB stick, multi-part archives, UDF-only disc images, `.bin`/`.cue` and
 `.mdf` images, encrypted archives, games on several discs, games that check
@@ -2113,6 +2116,9 @@ most 1 MiB, schema 1, unknown fields rejected):
   control characters (prepare takes a shortcut name of up to 128 bytes).
 - `kind`: `windows`, the only kind.
 - `source`, `files`, `installer`, `installers`: see *Files*; `checked`, `damaged`: see *Checking the files*.
+- `added`, `adding`: the files of the setups added later, and the one
+  being received (*Adding a setup*); each is left out of the file while it
+  holds nothing, so an app without them is written as before.
 - `disk`, `uuid`, `files_disk`, `files_uuid`: see *Places*.
 - `state`: `receiving` (files still to come), `unpacking` (an archive is
   being unpacked), `ready`, or `failed` (the unpack failed, or found no
@@ -2201,7 +2207,9 @@ more parts (files in the same folder named `<stem>-<N>.bin`, case aside,
 DLCs'); then larger; then the path's byte order. At most 50, unique case
 aside, and at most 16 KiB as JSON: the rest is dropped. An installing app's
 installer can be changed while it is `ready` (PUT `/apps/{id}`
-`installer`, one of `installers`).
+`installer`, one of `installers`). The installers of a setup added later
+(*Adding a setup*) follow the app's own in `installers`, for either source
+that installs.
 
 **Places.** `disk` is `/var`, the system drive, or `/var/mnt/<name>`, a game
 drive `config.json` adopts (`storage.libraries`, mounted there), whose
@@ -2258,12 +2266,13 @@ in the place's `apps/` folder.
 installer, a `disk` and a `files_disk` that `places` lists; `files_disk`
 defaults to `disk`, and differs from it only for a source that installs,
 else 400), then refuses (409, `reason`):
-`too-many` while 2 apps are `receiving`; `no-proton` while Steam's default
+`too-many` while 2 uploads run (apps that are `receiving`, and setups being
+added, *Adding a setup*); `no-proton` while Steam's default
 compatibility tool is not installed (CachyOS Proton is not mounted: the app
 could get no tile); `drive` with the `disk` value that failed while either
 place is not `ok`. Then space, on the files place: the files' bytes (twice
 the archive's for a source that unpacks: the archive, and at least as much
-unpacked), plus what the other apps receiving on that drive still lack,
+unpacked), plus what the other uploads on that drive still lack,
 plus the reserve (2 GiB on the system drive, `store.ExtReserve`; 1 GiB on a
 game drive) must fit in its free space (`statfs` `f_bavail`), else 507
 `{"code":"no-space","need","free","disk"}` (`need` without the reserve, `free`
@@ -2319,6 +2328,83 @@ bytes and makes an `installer` app `ready` in phase `install` (and checks
 its files, *Checking the files*), scans an `.exe` or a folder (`ready`,
 *Scan*) and unpacks an archive (`unpacking`, then *Unpack*, then *Scan*
 for `archive`, or *Checking the files* for `installer-archive`).
+
+**Adding a setup** (POST `/apps/{id}/setup`). An app that installs and is
+`ready` takes further setups, one at a time: an installer the installed
+program still needs, with the files beside it. Each goes into a folder of
+its own in the files root, `files/added-<n>/` (n 1–999), and runs like the
+app's own installer: in the app's prefix, at the tile's next start. The
+record keeps them apart from `files`:
+```json
+"added":[{"path":"added-1/MicrosoftEdgeWebview2Setup.exe","size":1634520}],
+"adding":{"files":[{"path":"added-2/windowsdesktop-runtime-8.0.11-win-x64.exe","size":58203432}],
+          "installer":"added-2/windowsdesktop-runtime-8.0.11-win-x64.exe","created":"2026-12-05T10:00:00Z"}
+```
+- `added`: the files of every setup that was added, each path under an
+  `added-<n>/` folder and following *Files*, unique case aside; at most
+  4096 with `adding`'s, 1 TiB in all. None of `files` is in such a folder
+  (case aside).
+- `adding`: the one setup being received, only on a `ready` app: `files`
+  by the rules of an `installer` source, all in one `added-<n>/` folder
+  that `added` does not use, `installer` the `.exe` or `.msi` among them
+  that will run, `created` RFC 3339 UTC. The app stays `ready` and keeps
+  its phase, its installer and its tile's start while it receives.
+
+The request is `{"files":[{"path","size"}],"installer"?}`, the paths
+relative to the setup (so at most 15 components deep), `installer` one of
+them. vosd answers, in this order: 404; 400 for a portable app; 409
+`{"reason":"not-ready"}` unless the app is `ready`; 409 `adding` while it
+has one; 400 for files or an installer that break the rules of an
+`installer` source (as POST `/apps`: with no `installer`, the best ranked
+one; no installer among them is 400, so an archive alone is refused), for
+more than 4096 added files, or when `installers` cannot take one more; 409
+`busy` while a job or another change of the app runs; 409
+`drive-not-connected` or `files-missing`, the files place's judgement; 409
+`too-many` while 2 uploads run, apps receiving and setups being added
+counted alike (POST `/apps` counts them the same way), or when apps.json
+would pass 1 MiB; 507 `{"code":"no-space","need","free","disk"}` by POST
+`/apps`'s rule on the files place (the setup's bytes, plus what the other
+uploads on that drive still lack, plus the reserve). The folder is the
+lowest `added-<n>` that no path of `files`, `added` or `adding` is in
+(case aside) and that is not on the drive: a folder a cancelled setup
+could not delete keeps its name. vosd records `adding`, then makes the
+folders (and each file of 0 bytes) as `vapor`'s; a failure there drops
+`adding` again and answers 500. One whose folders vosd's stop cut short
+gets them again at vosd's next start, on a drive that is there. The answer
+is 201 with the app.
+
+Its files arrive as *Uploads* describes, through PUT
+`/apps/{id}/setup/files/{n}?offset=N` (`n` the index in `adding.files`)
+with the same answers; without a setup being added it is 409
+`{"reason":"no-setup"}`. PUT `/apps/{id}/files/{n}` stays the app's own
+files'. POST `/apps/{id}/setup/finish`, once every file is complete at its
+path (else 409 `incomplete`, or the files place's code; `busy` as above):
+the files join `added`, `adding` goes, the setup's installers join
+`installers` after those already there (the one chosen first, the others
+as far as the limits of *Files* take them), `installer` becomes the chosen
+one, the app is in phase `install` with `error` `""`, and `used` (a split
+app's `files_used`) grows by the setup's bytes. `target`, `workdir`,
+`args` and the candidates stay. An app with no setup being added is
+answered as it is. DELETE `/apps/{id}/setup` cancels: `adding` goes (409
+`no-setup` without one, `busy` while a change runs; a chunk under way ends
+first), and on a files drive that is there vosd deletes each of its files,
+their `.vos-part` and then their folders, deepest first, through gamerfs
+(`gamerfs.Remove`, `gamerfs.RemoveDir`: no symlink followed, a folder that
+is not empty stays). A setup that receives nothing for 7 days (as an app,
+*Uploads*, from `adding.created`) is cancelled the same way; the app
+stays.
+
+The tile's next start then runs the added installer (*Launch hook*), and
+the end of that run is watched and scanned as any install run (*End of an
+install run*), where a program picked before stays picked. Afterwards the
+app is in phase `play` again; *Run the installer again* runs the last
+setup added, and the installer select offers every one, the app's own
+included. An added setup is no part of the check of the files (*Checking
+the files*): adding one starts no check and leaves `checked` as it is,
+though a check that runs later reads a list among its files as any other
+below `files/`.
+Removing the app removes them with it; a setup that was added is not
+removed on its own.
 
 **Unpack** (`vos apps unpack --files-root R --archive=REL`, as `vapor`,
 within 30 minutes plus a minute per started GB of the archive, at most 12
@@ -2611,7 +2697,10 @@ and the key):
    `installer-missing`. Then `checked` (*Checking the files*): `damaged`
    refuses `damaged`, and `""` refuses `verifying` (the check runs, or
    waits for vosd's start or the drive). Less free space in the app place than its reserve
-   plus the uploads' bytes is `no-space`. A files root that breaks the
+   plus the uploads' bytes is `no-space`. An installer among `added`
+   (*Adding a setup*) skips the `checked` rule, which is about the app's
+   own files, and counts the bytes of its own `added-<n>/` folder's files
+   in place of the uploads'. A files root that breaks the
    root's pattern, or an installer path that breaks the installer rule, is
    `hook-failed`; an installer that is not a regular file reached without
    a symlink under `<files root>/files/` is `installer-missing`. It writes `.vaporos/vaporos.reg` (Star Citizen's,
@@ -2746,13 +2835,17 @@ is watched too; until that scan records it, the tile's start is refused
 with `setting-up`. A scan whose result cannot be saved (a full disk) is
 tried again for that run only every 10 minutes; a program picked then moves the app to phase `play`, other
 candidates move it to `play` with the card asking for a choice (a target
-chosen before stays while it is still a candidate), and none
+chosen before stays while it is still a candidate; after the run of an
+installer among `added` it stays even where a program would be picked,
+*Adding a setup*), and none
 leaves it in `install` with `nothing-found`, so the tile's next start runs
 the installer again. A scan that fails (`scan-failed`) moves it to `play`
 too, where the card offers to look again. The watch survives a restart of vosd (it goes by the
 files).
 
-**Removal** (DELETE `/apps/{id}`; also an upload abandoned for 7 days):
+**Removal** (DELETE `/apps/{id}`; also an app's upload abandoned for 7 days,
+while a setup being added that is abandoned only goes itself, *Adding a
+setup*):
 refused (409) while its tile runs (`running`) or a job or another change of
 it runs (`busy`), except a check of its files (*Checking the files*), which
 the removal stops (waiting up to 10 s for it to end, else `busy`). In one write of apps.json the app leaves `apps`, its key
@@ -2799,7 +2892,10 @@ Apps the tiles come back under the same keys and app ids, without what the
 person set on them in Steam (collections, art). An image built before
 extensions keeps the tiles (*Going back* takes the dispatcher out of them),
 which then start nothing. A later VaporOS's apps.json that this one cannot
-read changes nothing (above). vosd cannot tell whether the other slot has
+read changes nothing (above): an apps.json with `added` or `adding` is one
+a VaporOS from before *Adding a setup* refuses (unknown fields), so there
+no app is listed and the tiles stay as they are until a later version
+runs again. vosd cannot tell whether the other slot has
 Apps without reading it, so the control center's Go back dialog says, while
 any app exists, that the apps leave Steam on a version from before Apps
 until the next update, and that their files stay.
@@ -2891,9 +2987,13 @@ until the next update, and that their files stay.
 | POST `/extensions/{id}/retry` | Authed | → the GET `/extensions` document ("Try again": forgets the failed set, sets the extension up again). 404 for an unknown id |
 | POST `/extensions/skip-once` | Authed | → `{}`: the next boot mounts no extension (a change waiting for a restart then applies at the restart after it, see `restart`) |
 | DELETE `/extensions/skip-once` | Authed | → `{}`: the next boot mounts the extensions again (takes POST's flag back) |
-| GET `/apps` | Authed | installed system only (404 on the installer, as every `/apps` route). `{"apps":[{"id","key","name","kind":"windows","source":"installer\|installer-archive\|exe\|archive\|folder","disk","drive":{"label","connected":bool},"files_disk","files_drive":{"label","connected":bool},"state":"receiving\|unpacking\|ready\|failed","phase":"install\|play","error","files":[{"path","size","received"}],"bytes","received","installer","installers":["…"],"checked":"\|ok\|damaged\|unchecked","damaged":["…"],"target","workdir","args":["…"],"candidates":[{"target","workdir","args","label","from":"start-menu\|desktop\|files\|program-files\|drive-c\|typed"}],"used","steam":{"status":"pending\|added\|deleted\|off","gameid"?},"running":bool,"job":null\|{"kind":"unpack\|scan\|verify","bytes"?,"total"?}}],"proton":bool,"streaming":bool,"limits":{"chunk":16777216,"files":4096,"receiving":2},"places":[{"disk","label","free","ok":bool,"reason"?:"drive-not-connected\|wrong-filesystem\|unknown-drive"}],"local":bool}` (every list a list, never null; apps in `created` order; `drive.label` and a place's `label` are `""` for the system drive; `connected`: the place's judgement (see Apps, *Places*); `files_disk` and `files_drive`: the files place, the same as `disk` and `drive` unless split; `bytes` and `received`: of all its files; `used`: the record's `used` plus `files_used`; `steam`: see Apps, *Steam*, `gameid` as a decimal string; `running`: its tile runs (`gameproc.RunningApps`), looked at when the document is made; `checked` and `damaged`: the last check of an installing app's files (see Apps, *Checking the files*); `job`: an unpack or a check of the files (with its progress) or a scan running; `proton`: Steam's default compatibility tool is installed (vosd's `steam.json` names one); `streaming`: a session runs; `places`: the system drive, then each adopted game drive, `free` the bytes beyond the reserve, rounded down to 256 MiB so the document does not follow every write; `local`: this request comes from the local network (`api.LocalSource`), where apps may be added, GET's alone: `apps.state` leaves it out). 503 while apps.json cannot be read |
-| POST `/apps` | Authed | `{"name","source","disk","files_disk"?,"files":[{"path","size"}],"installer"?}` → 201 the app, as GET lists it (see Apps, *Adding*). 400 for a name, source, path, size, installer or disk that breaks the rules (a multi-part archive, no installer among the files, a `files_disk` other than `disk` for a portable source); 403 from a source that is not loopback, private, link-local or ULA (also while `web.allow_public` is on; `api.LocalSource`); 409 `{"reason":"too-many\|no-proton"}` or `{"reason":"drive","disk"}`; 507 `{"code":"no-space","need","free","disk"}` |
+| GET `/apps` | Authed | installed system only (404 on the installer, as every `/apps` route). `{"apps":[{"id","key","name","kind":"windows","source":"installer\|installer-archive\|exe\|archive\|folder","disk","drive":{"label","connected":bool},"files_disk","files_drive":{"label","connected":bool},"state":"receiving\|unpacking\|ready\|failed","phase":"install\|play","error","files":[{"path","size","received"}],"bytes","received","installer","installers":["…"],"checked":"\|ok\|damaged\|unchecked","damaged":["…"],"target","workdir","args":["…"],"candidates":[{"target","workdir","args","label","from":"start-menu\|desktop\|files\|program-files\|drive-c\|typed"}],"used","steam":{"status":"pending\|added\|deleted\|off","gameid"?},"running":bool,"job":null\|{"kind":"unpack\|scan\|verify","bytes"?,"total"?},"adding":null\|{"folder","files":[{"path","size","received"}],"bytes","received","installer"}}],"proton":bool,"streaming":bool,"limits":{"chunk":16777216,"files":4096,"receiving":2},"places":[{"disk","label","free","ok":bool,"reason"?:"drive-not-connected\|wrong-filesystem\|unknown-drive"}],"local":bool}` (every list a list, never null; apps in `created` order; `drive.label` and a place's `label` are `""` for the system drive; `connected`: the place's judgement (see Apps, *Places*); `files_disk` and `files_drive`: the files place, the same as `disk` and `drive` unless split; `bytes` and `received`: of all its files; `used`: the record's `used` plus `files_used`; `steam`: see Apps, *Steam*, `gameid` as a decimal string; `running`: its tile runs (`gameproc.RunningApps`), looked at when the document is made; `checked` and `damaged`: the last check of an installing app's files (see Apps, *Checking the files*); `job`: an unpack or a check of the files (with its progress) or a scan running; `adding`: the setup being added (see Apps, *Adding a setup*), `folder` its `added-<n>`, the paths and `installer` as the record has them, beneath that folder, `bytes` and `received` of its files, while the app's own `files`, `bytes` and `received` never count a setup added later; `proton`: Steam's default compatibility tool is installed (vosd's `steam.json` names one); `streaming`: a session runs; `places`: the system drive, then each adopted game drive, `free` the bytes beyond the reserve, rounded down to 256 MiB so the document does not follow every write; `local`: this request comes from the local network (`api.LocalSource`), where apps may be added, GET's alone: `apps.state` leaves it out). 503 while apps.json cannot be read |
+| POST `/apps` | Authed | `{"name","source","disk","files_disk"?,"files":[{"path","size"}],"installer"?}` → 201 the app, as GET lists it (see Apps, *Adding*). 400 for a name, source, path, size, installer or disk that breaks the rules (a multi-part archive, no installer among the files, a `files_disk` other than `disk` for a portable source); 403 from a source that is not loopback, private, link-local or ULA (also while `web.allow_public` is on; `api.LocalSource`); 409 `{"reason":"too-many\|no-proton"}` (`too-many`: 2 uploads run, apps receiving and setups being added alike) or `{"reason":"drive","disk"}`; 507 `{"code":"no-space","need","free","disk"}` |
 | PUT `/apps/{id}/files/{n}` | Authed | query `offset=N`; `application/octet-stream`, at most 16 MiB → `{"received"}` (see Apps, *Uploads*). 400 for bytes past the file's size; 403 as POST `/apps`; 404 for an unknown app or `n`; 409 `{"received"}` when `offset` is not what was received, `{"reason":"drive-not-connected\|files-missing\|busy"}` (see Apps, *Uploads*); 410 for an app that was removed (`retired` holds `apps/<id>`); 408 when its body took more than 2 minutes; 413, 415; 507 `{"code":"no-space"}` |
+| POST `/apps/{id}/setup` | Authed | `{"files":[{"path","size"}],"installer"?}` → 201 the app, with `adding` (see Apps, *Adding a setup*). 400 for a portable app, or files or an installer that break the rules; 403 as POST `/apps`; 404; 409 `{"reason":"not-ready\|adding\|busy\|drive-not-connected\|files-missing\|too-many"}`; 507 `{"code":"no-space","need","free","disk"}` |
+| PUT `/apps/{id}/setup/files/{n}` | Authed | as PUT `/apps/{id}/files/{n}`, for file `n` of `adding.files`. 409 `{"reason":"no-setup"}` when no setup is being added |
+| POST `/apps/{id}/setup/finish` | Authed | → the app: the setup's files join it, its installer runs at the tile's next start (phase `install`); an app with no setup being added is answered as it is. 404; 409 `{"reason":"incomplete\|busy\|drive-not-connected\|files-missing"}` |
+| DELETE `/apps/{id}/setup` | Authed | → the app, without `adding`: cancels the setup being added and deletes what it received. 404; 409 `{"reason":"no-setup\|busy"}` |
 | POST `/apps/{id}/finish` | Authed | → the app: unpacks an archive, scans a portable app, makes an installer ready (see Apps, *Uploads*); an app no longer `receiving` is answered as it is. 404; 409 `{"reason":"incomplete\|busy\|drive-not-connected\|files-missing"}` |
 | PUT `/apps/{id}` | Authed | `{"name"?,"target"?,"workdir"?,"args"?,"phase"?,"installer"?}` → the app. `target`: a candidate's of the last scan, or one `vos apps scan --check` passes (a `target` without `workdir` takes the candidate's, or its folder); `phase` `install` only for a source that installs; `installer`: one of `installers`, for a source that installs (400 otherwise), changing nothing else, alone or with `phase`. Only a new `name` changes `steam.json`. 400 for a value that breaks the rules of Apps, *Record*, or a target that is no program; 404; 409 `{"reason":"busy\|not-ready"}` (`target`, `workdir`, `args`, `phase` or `installer` for an app that is not `ready`, so a failed app keeps its `error`) |
 | POST `/apps/{id}/scan` | Authed | → the app, once the scan ran (see Apps, *Scan*). 404; 409 `{"reason":"not-ready\|running\|busy"}` (not `ready`; its tile runs; a job or change runs) |

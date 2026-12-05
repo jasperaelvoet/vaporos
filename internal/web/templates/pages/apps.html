@@ -4,8 +4,9 @@
   apps.state event. A card's name is set in the cut of how far the app is
   (cold while it is set up, warm once it plays), over the steps it goes
   through. Uploads run from this tab in 16 MiB chunks and resume from what
-  the box has. Restart Steam shows new tiles. The add sheet, the program
-  sheet, the installer sheet and rename are lazy modules (apps-add.js,
+  the box has. Restart Steam shows new tiles. The add sheet, the setup
+  sheet (a setup added to an installed app), the program sheet, the
+  installer sheet and rename are lazy modules (apps-add.js, apps-setup.js,
   apps-edit.js).
   pages/apps.js fills it; styles/pages/apps.css is its look.
 */ -}}
@@ -129,6 +130,44 @@
     <footer class="sheet-actions">
       <button class="btn ghost" type="button" data-close>Cancel</button>
       <button class="btn primary" id="apps-add-go" type="submit">Add and upload</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="sheet" id="apps-setup-sheet" aria-labelledby="apps-setup-title" data-snap="medium">
+  <div class="sheet-handle" data-part="handle" aria-hidden="true"></div>
+  <header class="sheet-head">
+    <h2 class="sheet-title" id="apps-setup-title" tabindex="-1">Add a setup</h2>
+    <button class="sheet-close" type="button" data-close aria-label="Close">{{icon "close"}}</button>
+  </header>
+  <form class="contents" id="apps-setup-form" novalidate>
+    <div class="sheet-body">
+      <p class="sheet-note" id="apps-setup-note"></p>
+      <div class="apps-drop" id="apps-setup-drop">
+        <p class="apps-drop-title">Drop the setup's files here</p>
+        <div class="apps-drop-keys">
+          <button class="btn small" id="apps-setup-pick-files" type="button">Choose files</button>
+          <button class="btn small ghost" id="apps-setup-pick-dir" type="button" hidden>Choose a folder</button>
+        </div>
+        <p class="field-hint apps-drop-hint">Choose the setup's .exe or .msi and every file beside it, or its folder.</p>
+        <input id="apps-setup-files" type="file" multiple tabindex="-1" aria-label="Files" hidden>
+        <input id="apps-setup-dir" type="file" webkitdirectory tabindex="-1" aria-label="Folder" hidden>
+      </div>
+      <div class="apps-picked" id="apps-setup-picked" hidden>
+        <p class="apps-picked-sum" id="apps-setup-picked-sum"></p>
+        <ul class="apps-files" id="apps-setup-picked-list" role="list"></ul>
+      </div>
+      <p class="field-error" id="apps-setup-files-error" role="alert" hidden></p>
+      <div class="field" id="apps-setup-installer-field" hidden>
+        <label class="field-label" for="apps-setup-installer">Installer</label>
+        <div class="apps-select"><select class="input" id="apps-setup-installer" aria-describedby="apps-setup-installer-error"></select></div>
+        <p class="field-error" id="apps-setup-installer-error" hidden></p>
+      </div>
+      <p class="form-error" id="apps-setup-error" role="alert"></p>
+    </div>
+    <footer class="sheet-actions">
+      <button class="btn ghost" type="button" data-close>Cancel</button>
+      <button class="btn primary" id="apps-setup-go" type="submit">Add and upload</button>
     </footer>
   </form>
 </dialog>

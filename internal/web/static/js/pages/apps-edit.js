@@ -51,7 +51,7 @@ function options(x) {
     h('input', { class: 'apps-radio', type: 'radio', name: 'prog', value, checked }),
     h('span', { class: 'apps-dot', 'aria-hidden': 'true' }),
     h('span', { class: 'apps-option-text' }, h('span', { class: 'apps-option-name', text: name }), sub && h('span', { class: 'apps-option-sub' }, sub[0], ' · ', h('span', { class: 'mono', text: sub[1] }))));
-  const rows = cands.map((c, i) => row(String(i), c.label || W.base(c.target), [W.FROM[c.from] || c.from, c.target], c.target === x.target || (!x.target && i === 0)));
+  const rows = cands.map((c, i) => row(String(i), c.label || W.base(c.target), [F.FROM[c.from] || c.from, c.target], c.target === x.target || (!x.target && i === 0)));
   rows.push(row(TYPED, 'Another program', '', !cands.length || (!!x.target && !known)));
   byId('apps-progs').replaceChildren(...rows);
   if (x.target && !known) byId('apps-typed').value = x.target;

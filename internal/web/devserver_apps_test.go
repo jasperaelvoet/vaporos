@@ -65,6 +65,10 @@ func (f *devFake) appsRoutes(add fakeAdder) {
 	add("POST", "/apps/restart-steam", api.Authed, f.appRestartSteam)
 	add("PUT", "/apps/{id}/files/{n}", api.Authed, f.appChunk)
 	add("POST", "/apps/{id}/finish", api.Authed, f.appFinish)
+	add("POST", "/apps/{id}/setup", api.Authed, f.appSetup)
+	add("PUT", "/apps/{id}/setup/files/{n}", api.Authed, f.appSetupChunk)
+	add("POST", "/apps/{id}/setup/finish", api.Authed, f.appSetupFinish)
+	add("DELETE", "/apps/{id}/setup", api.Authed, f.appSetupCancel)
 	add("PUT", "/apps/{id}", api.Authed, f.appChange)
 	add("POST", "/apps/{id}/scan", api.Authed, f.appScan)
 	add("POST", "/apps/{id}/verify", api.Authed, f.appVerify)
@@ -186,7 +190,7 @@ func (f *devFake) appAdd(w http.ResponseWriter, r *http.Request) any {
 		}
 	}
 	doc := f.doc("apps")
-	var total, lack float64
+	var total float64
 	for _, fl := range files {
 		total += float64(fl.Size)
 	}
@@ -194,17 +198,7 @@ func (f *devFake) appAdd(w http.ResponseWriter, r *http.Request) any {
 	if userapps.Unpacks(req.Source) {
 		need = 2 * total
 	}
-	receiving := 0
-	for _, x := range asList(doc["apps"]) {
-		m := asObj(x)
-		if m["state"] != userapps.StateReceiving {
-			continue
-		}
-		receiving++
-		if appFilesDisk(m) == filesDisk {
-			lack += math.Max(asNum(m["bytes"])-asNum(m["received"]), 0)
-		}
-	}
+	receiving, lack := f.appUploadsLocked(filesDisk)
 	switch {
 	case float64(receiving) >= math.Max(asNum(asObj(doc["limits"])["receiving"]), 1):
 		return appRefuse(http.StatusConflict, "too-many")
@@ -238,7 +232,7 @@ func (f *devFake) appAdd(w http.ResponseWriter, r *http.Request) any {
 		"installer": inst, "installers": stringsAny(installers), "checked": "", "damaged": []any{},
 		"target": "", "workdir": "", "args": []any{},
 		"candidates": []any{}, "used": 0.0,
-		"steam": map[string]any{"status": userapps.SteamPending}, "running": false, "job": nil,
+		"steam": map[string]any{"status": userapps.SteamPending}, "running": false, "job": nil, "adding": nil,
 	}
 	doc["apps"] = append(asList(doc["apps"]), x)
 	filesPlace["free"] = math.Max(asNum(filesPlace["free"])-total, 0)
@@ -246,7 +240,151 @@ func (f *devFake) appAdd(w http.ResponseWriter, r *http.Request) any {
 	return fakeStatus{http.StatusCreated, x}
 }
 
+// appUploadsLocked counts the uploads under way, apps receiving and
+// setups being added alike, and what those on disk still lack.
+func (f *devFake) appUploadsLocked(disk string) (n int, lack float64) {
+	for _, x := range asList(f.doc("apps")["apps"]) {
+		m := asObj(x)
+		ad := asObj(m["adding"])
+		if m["state"] != userapps.StateReceiving && m["adding"] == nil {
+			continue
+		}
+		n++
+		if appFilesDisk(m) != disk {
+			continue
+		}
+		if m["state"] == userapps.StateReceiving {
+			lack += math.Max(asNum(m["bytes"])-asNum(m["received"]), 0)
+		}
+		if m["adding"] != nil {
+			lack += math.Max(asNum(ad["bytes"])-asNum(ad["received"]), 0)
+		}
+	}
+	return n, lack
+}
+
+// appSetup is POST /apps/{id}/setup: a setup added to an installed app
+// (userapps.AddSetup), in the lowest added-<n> none of its installers is
+// in.
+func (f *devFake) appSetup(w http.ResponseWriter, r *http.Request) any {
+	var req userapps.SetupRequest
+	if !strictBody(w, r, &req) {
+		return nil
+	}
+	x := f.appLocked(r.PathValue("id"))
+	switch {
+	case x == nil:
+		return appMissing(w)
+	case !appInstalls(x):
+		return refused(w, http.StatusBadRequest, asStr(x["name"])+" has no installer: only an app that installs takes a setup")
+	case x["state"] != userapps.StateReady:
+		return appRefuse(http.StatusConflict, "not-ready")
+	case x["adding"] != nil:
+		return appRefuse(http.StatusConflict, "adding")
+	}
+	if _, _, err := userapps.SetupIn(req, userapps.AddedName(userapps.MaxAdded)); err != nil {
+		return refused(w, http.StatusBadRequest, err.Error())
+	}
+	filesDisk := appFilesDisk(x)
+	place := f.placeLocked(filesDisk)
+	doc := f.doc("apps")
+	receiving, lack := f.appUploadsLocked(filesDisk)
+	switch {
+	case appBusy(x):
+		return appRefuse(http.StatusConflict, "busy")
+	case asObj(appFilesDrive(x))["connected"] != true || place == nil:
+		return appRefuse(http.StatusConflict, userapps.CodeNotConnected)
+	case float64(receiving) >= math.Max(asNum(asObj(doc["limits"])["receiving"]), 1):
+		return appRefuse(http.StatusConflict, "too-many")
+	}
+	top := ""
+	for n := 1; top == ""; n++ {
+		top = userapps.AddedName(n)
+		for _, p := range asList(x["installers"]) {
+			if strings.HasPrefix(asStr(p), top+"/") {
+				top = ""
+				break
+			}
+		}
+	}
+	files, inst, _ := userapps.SetupIn(req, top)
+	var total float64
+	list := []any{}
+	for _, fl := range files {
+		total += float64(fl.Size)
+		list = append(list, map[string]any{"path": fl.Path, "size": float64(fl.Size), "received": 0.0})
+	}
+	if need, free := total+lack, asNum(place["free"]); need > free {
+		return fakeStatus{http.StatusInsufficientStorage, map[string]any{"code": userapps.ErrNoSpace, "need": need, "free": free, "disk": filesDisk}}
+	}
+	x["adding"] = map[string]any{"folder": top, "files": list, "bytes": total, "received": 0.0, "installer": inst}
+	place["free"] = math.Max(asNum(place["free"])-total, 0)
+	f.appsChangedLocked()
+	return fakeStatus{http.StatusCreated, x}
+}
+
+func (f *devFake) appSetupFinish(w http.ResponseWriter, r *http.Request) any {
+	x := f.appLocked(r.PathValue("id"))
+	switch {
+	case x == nil:
+		return appMissing(w)
+	case x["adding"] == nil:
+		return x
+	case appBusy(x):
+		return appRefuse(http.StatusConflict, "busy")
+	}
+	ad := asObj(x["adding"])
+	var files []userapps.File
+	for _, fl := range asList(ad["files"]) {
+		m := asObj(fl)
+		if asNum(m["received"]) < asNum(m["size"]) {
+			return appRefuse(http.StatusConflict, "incomplete")
+		}
+		files = append(files, userapps.File{Path: asStr(m["path"]), Size: int64(asNum(m["size"]))})
+	}
+	inst := asStr(ad["installer"])
+	list := append(asList(x["installers"]), inst)
+	for _, p := range userapps.RankInstallers(userapps.SourceInstaller, files) {
+		if p != inst {
+			list = append(list, p)
+		}
+	}
+	x["installers"], x["installer"], x["adding"] = list, inst, nil
+	x["phase"], x["error"] = userapps.PhaseInstall, ""
+	x["used"] = asNum(x["used"]) + asNum(ad["bytes"])
+	f.appsChangedLocked()
+	return x
+}
+
+func (f *devFake) appSetupCancel(w http.ResponseWriter, r *http.Request) any {
+	x := f.appLocked(r.PathValue("id"))
+	switch {
+	case x == nil:
+		return appMissing(w)
+	case x["adding"] == nil:
+		return appRefuse(http.StatusConflict, "no-setup")
+	case appBusy(x):
+		return appRefuse(http.StatusConflict, "busy")
+	}
+	if place := f.placeLocked(appFilesDisk(x)); place != nil {
+		place["free"] = asNum(place["free"]) + asNum(asObj(x["adding"])["bytes"])
+	}
+	x["adding"] = nil
+	f.appsChangedLocked()
+	return x
+}
+
 func (f *devFake) appChunk(w http.ResponseWriter, r *http.Request) any {
+	return f.appChunkOf(w, r, false)
+}
+
+func (f *devFake) appSetupChunk(w http.ResponseWriter, r *http.Request) any {
+	return f.appChunkOf(w, r, true)
+}
+
+// appChunkOf is a chunk of an app's own file, or of the setup being
+// added to it.
+func (f *devFake) appChunkOf(w http.ResponseWriter, r *http.Request, setup bool) any {
 	if ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || ct != "application/octet-stream" {
 		return refused(w, http.StatusUnsupportedMediaType, "send the bytes as application/octet-stream")
 	}
@@ -269,13 +407,20 @@ func (f *devFake) appChunk(w http.ResponseWriter, r *http.Request) any {
 		}
 		return appMissing(w)
 	}
-	files := asList(x["files"])
+	up := x // what counts the bytes: the app, or the setup being added
+	if setup {
+		if x["adding"] == nil {
+			return appRefuse(http.StatusConflict, "no-setup")
+		}
+		up = asObj(x["adding"])
+	}
+	files := asList(up["files"])
 	if n >= len(files) {
 		return refused(w, http.StatusNotFound, "no such file")
 	}
 	file := asObj(files[n])
 	size, got := asNum(file["size"]), asNum(file["received"])
-	if x["state"] != userapps.StateReceiving {
+	if !setup && x["state"] != userapps.StateReceiving {
 		if float64(offset) == size {
 			return map[string]any{"received": size}
 		}
@@ -299,7 +444,7 @@ func (f *devFake) appChunk(w http.ResponseWriter, r *http.Request) any {
 	}
 	got += float64(len(buf))
 	file["received"] = got
-	x["received"] = asNum(x["received"]) + float64(len(buf))
+	up["received"] = asNum(up["received"]) + float64(len(buf))
 	f.appsChangedLocked()
 	return map[string]any{"received": got}
 }
