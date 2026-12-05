@@ -421,3 +421,35 @@ test('a setup added to an installed app: its upload, then its installer runs nex
   assert.equal(W.look({ ...next, installer: 'setup.exe' }).fault, true, "the app's own installer still waits for its files");
   assert.match(confirmCopy('app-setup-cancel', { name: 'Heroes 3', label: 'vc.exe' }).body, /received of vc\.exe is deleted\. Heroes 3 stays/);
 });
+
+test('a ready-made setup: the box downloads it, a failure is tried again, and it installs by itself', () => {
+  const played = app({ phase: 'play', target: 'pfx/drive_c/G/g.exe', installers: ['setup.exe'] });
+  const doc = { apps: [played], local: true, ready: [{ id: 'dotnet-desktop-8', name: '.NET Desktop Runtime 8', about: 'For .NET 8.', file: 'dn8.exe', size: 58e6 }] };
+  const adding = { folder: 'added-1', bytes: 58e6, received: 29e6, installer: 'added-1/dn8.exe', ready: 'dotnet-desktop-8', error: '', files: [{ path: 'added-1/dn8.exe', size: 58e6, received: 29e6 }] };
+  const x = { ...played, adding, job: { kind: 'fetch', bytes: 29e6, total: 58e6 } };
+  assert.equal(W.upload(x), null, 'nothing for this browser to send');
+  assert.deepEqual([W.adding(x, doc).name, W.adding(x).name], ['.NET Desktop Runtime 8', 'dn8.exe']);
+  assert.equal(W.retry(x), false);
+  let L = W.look(x, null, doc);
+  assert.deepEqual([L.plain, L.bar.value, L.bar.text, L.line], ['Downloading a setup', 50, '29 of 58 MB', 'VaporOS downloads .NET Desktop Runtime 8 and adds it to Heroes 3. You can close this page.']);
+  assert.deepEqual(W.rowLine({ apps: [x] }), ['1 app · adding a setup to Heroes 3', 'hot']);
+
+  const failed = { ...x, job: null, adding: { ...adding, error: 'fetch-failed' } };
+  assert.equal(W.retry(failed), true);
+  assert.equal(W.retry({ ...failed, job: { kind: 'fetch' } }), false, 'it is downloading again');
+  L = W.look(failed, null, doc);
+  assert.deepEqual([L.plain, L.bar.value, L.line], ['Download failed', 50, "VaporOS couldn't download .NET Desktop Runtime 8. Check that it's online, then try again."]);
+  assert.match(W.look({ ...failed, adding: { ...adding, error: 'mismatch' } }, null, doc).line, /isn't the file VaporOS knows any more\. Update VaporOS/);
+  assert.equal(W.look({ ...failed, adding: { ...adding, error: 'no-space' } }, null, doc).line, "There's no room for .NET Desktop Runtime 8 on the system drive. Free some space, then try again.");
+  assert.deepEqual(W.rowLine({ apps: [failed] }), ["1 app · a setup for Heroes 3 didn't download", 'cold']);
+
+  // Added: only what the app's ready names installs by itself, not a file
+  // of the same name the person uploaded.
+  const next = { ...played, phase: 'install', installer: 'added-1/dn8.exe', installers: ['setup.exe', 'added-1/dn8.exe'], ready: [{ installer: 'added-1/dn8.exe', id: 'dotnet-desktop-8' }] };
+  L = W.look(next, null, doc);
+  assert.deepEqual([L.plain, L.line], ['Ready to install', 'Start Heroes 3 in Steam to install .NET Desktop Runtime 8.']);
+  assert.equal(L.hint, "It installs by itself into Heroes 3's own Windows, and the screen can stay empty for a few minutes. When it's done, Heroes 3 starts as before.");
+  L = W.look({ ...next, ready: [] }, null, doc);
+  assert.deepEqual([L.line, L.hint], ['Start Heroes 3 in Steam to run dn8.exe in your stream.', "It installs into Heroes 3's own Windows. When it closes, Heroes 3 starts as before."]);
+  assert.equal(W.look({ ...next, ready: [{ installer: 'added-1/dn8.exe', id: 'gone' }] }, null, doc).line, 'Start Heroes 3 in Steam to run dn8.exe in your stream.', 'an id this VaporOS has no arguments for');
+});

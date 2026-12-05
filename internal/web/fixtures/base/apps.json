@@ -15,7 +15,7 @@
         {"target": "pfx/drive_c/GOG Games/HoMM 3 Complete/Heroes3.exe", "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete", "args": [], "label": "Heroes of Might and Magic 3 Complete", "from": "start-menu"},
         {"target": "pfx/drive_c/GOG Games/HoMM 3 Complete/HD_Launcher.exe", "workdir": "pfx/drive_c/GOG Games/HoMM 3 Complete", "args": [], "label": "HoMM 3 HD Launcher", "from": "desktop"}
       ],
-      "used": 2318000000, "steam": {"status": "added", "gameid": "15272261147437301760"}, "running": false, "job": null, "adding": null
+      "used": 2318000000, "steam": {"status": "added", "gameid": "15272261147437301760"}, "running": false, "job": null, "adding": null, "ready": []
     },
     {
       "id": "ab5rn4tvhq2", "key": "ab5rn4tvhq2", "name": "Cave Story", "kind": "windows", "source": "archive",
@@ -28,7 +28,7 @@
         {"target": "files/CaveStory/Doukutsu.exe", "workdir": "files/CaveStory", "args": [], "label": "Doukutsu", "from": "files"},
         {"target": "files/CaveStory/DoConfig.exe", "workdir": "files/CaveStory", "args": [], "label": "DoConfig", "from": "files"}
       ],
-      "used": 14200000, "steam": {"status": "pending"}, "running": false, "job": null, "adding": null
+      "used": 14200000, "steam": {"status": "pending"}, "running": false, "job": null, "adding": null, "ready": []
     }
   ],
   "proton": true,
@@ -37,5 +37,12 @@
   "places": [
     {"disk": "/var", "label": "", "free": 609852516352, "ok": true},
     {"disk": "/var/mnt/Games", "label": "Games", "free": 418926258176, "ok": true}
+  ],
+  "ready": [
+    {"id": "dotnet-desktop-8", "name": ".NET Desktop Runtime 8", "about": "For an app that asks for .NET 8 or the .NET Desktop Runtime 8.", "file": "windowsdesktop-runtime-8.0.34-win-x64.exe", "size": 58431296},
+    {"id": "dotnet-desktop-10", "name": ".NET Desktop Runtime 10", "about": "For an app that asks for .NET 10 or the .NET Desktop Runtime 10.", "file": "windowsdesktop-runtime-10.0.15-win-x64.exe", "size": 60066584},
+    {"id": "vcredist-x64", "name": "Visual C++ 2015–2022 (64-bit)", "about": "Microsoft's own Visual C++ libraries, for a 64-bit app that misses MSVCP140 or VCRUNTIME140.", "file": "VC_redist.x64.exe", "size": 25635768},
+    {"id": "vcredist-x86", "name": "Visual C++ 2015–2022 (32-bit)", "about": "The same libraries for a 32-bit app.", "file": "VC_redist.x86.exe", "size": 13953392},
+    {"id": "webview2", "name": "Microsoft Edge WebView2 Runtime", "about": "For a launcher or an app that shows its pages with WebView2.", "file": "MicrosoftEdgeWebView2RuntimeInstallerX64.exe", "size": 294666976}
   ]
 }

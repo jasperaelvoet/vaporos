@@ -633,9 +633,12 @@ const (
 	// Both took 18 kB more, 1.1 kB from full, when an installed app began
 	// to take a setup added later: the setup sheet (apps-setup.js, 7.8 kB),
 	// its dialog, the card's words and buttons for a setup being added, and
-	// the upload moved to a module of its own (apps-upload.js).
-	budgetTotalRaw = 881_500 // every embedded static file of every set (fonts included), until the legacy UI is deleted
-	budgetNextRaw  = 639_500 // the next set's own files (static/app.css, static/pages/, static/js/)
+	// the upload moved to a module of its own (apps-upload.js). Both took
+	// 5 kB more, 0.9 kB from full, when Apps took the ready-made setups: the
+	// list in the setup sheet with its rows' styles, the card's words for
+	// one downloading, failed or about to install by itself, and Try again.
+	budgetTotalRaw = 886_500 // every embedded static file of every set (fonts included), until the legacy UI is deleted
+	budgetNextRaw  = 644_500 // the next set's own files (static/app.css, static/pages/, static/js/)
 
 	// The next set (ARCH §3.3): what one page needs before it can paint and
 	// work, as served. Re-baselined when the page stylesheets and the web
@@ -649,8 +652,12 @@ const (
 	// AbortSignal, a refusal's JSON on ApiError) for System › Apps, and 250 B
 	// more, 254 B from full on it, when Apps took a setup added later: the
 	// setup dialog's markup and the card's words for one being added (the
-	// upload itself left the page for apps-upload.js, loaded when one starts).
-	budgetPageGz     = 59_000 // HTML + app.css + the page's stylesheets + head.js + the modules it loads at start, gzipped
+	// upload itself left the page for apps-upload.js, loaded when one starts),
+	// and 1,000 B more, 201 B from full on it, when Apps took the ready-made
+	// setups: the list's markup in the setup dialog, its rows' styles and
+	// the card's words for a download, its failure and what installs by
+	// itself.
+	budgetPageGz     = 60_000 // HTML + app.css + the page's stylesheets + head.js + the modules it loads at start, gzipped
 	budgetBarePageGz = 40_000 // sign-in and first-run setup
 	budgetInstallGz  = 52_000 // the installer wizard (its steps and the time zone list are in its HTML)
 	budgetCSSGz      = 14_000 // app.css as served: the shell, the tokens and the font faces

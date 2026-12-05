@@ -32,6 +32,7 @@ func (s *Service) register(srv router) {
 	srv.Handle("POST", "/apps/{id}/setup", api.Authed, s.handleSetup)
 	srv.Handle("PUT", "/apps/{id}/setup/files/{n}", api.Authed, s.handleSetupChunk)
 	srv.Handle("POST", "/apps/{id}/setup/finish", api.Authed, s.handleSetupFinish)
+	srv.Handle("POST", "/apps/{id}/setup/fetch", api.Authed, s.handleSetupFetch)
 	srv.Handle("DELETE", "/apps/{id}/setup", api.Authed, s.handleSetupCancel)
 	srv.Handle("PUT", "/apps/{id}", api.Authed, s.handleChange)
 	srv.Handle("POST", "/apps/{id}/scan", api.Authed, s.handleScan)
@@ -139,6 +140,15 @@ func (s *Service) handleSetupFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.answerApp(w, r, http.StatusOK, a.ID)
+}
+
+func (s *Service) handleSetupFetch(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.RetrySetup(id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.answerApp(w, r, http.StatusOK, id)
 }
 
 func (s *Service) handleSetupCancel(w http.ResponseWriter, r *http.Request) {

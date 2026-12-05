@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -51,6 +52,7 @@ const (
 	appRestart     = 1200 * time.Millisecond
 	appUnpackStep  = 5       // steps of an unpack
 	appVerifySteps = 3       // steps of a check of the files
+	appFetchSteps  = 3       // steps of a ready-made setup's download
 	appVerifyStep  = 2 << 30 // bytes a step checks at most, so a preset's large check can be read
 	appMaxChunk    = 16 << 20
 )
@@ -68,6 +70,7 @@ func (f *devFake) appsRoutes(add fakeAdder) {
 	add("POST", "/apps/{id}/setup", api.Authed, f.appSetup)
 	add("PUT", "/apps/{id}/setup/files/{n}", api.Authed, f.appSetupChunk)
 	add("POST", "/apps/{id}/setup/finish", api.Authed, f.appSetupFinish)
+	add("POST", "/apps/{id}/setup/fetch", api.Authed, f.appSetupFetch)
 	add("DELETE", "/apps/{id}/setup", api.Authed, f.appSetupCancel)
 	add("PUT", "/apps/{id}", api.Authed, f.appChange)
 	add("POST", "/apps/{id}/scan", api.Authed, f.appScan)
@@ -232,7 +235,7 @@ func (f *devFake) appAdd(w http.ResponseWriter, r *http.Request) any {
 		"installer": inst, "installers": stringsAny(installers), "checked": "", "damaged": []any{},
 		"target": "", "workdir": "", "args": []any{},
 		"candidates": []any{}, "used": 0.0,
-		"steam": map[string]any{"status": userapps.SteamPending}, "running": false, "job": nil, "adding": nil,
+		"steam": map[string]any{"status": userapps.SteamPending}, "running": false, "job": nil, "adding": nil, "ready": []any{},
 	}
 	doc["apps"] = append(asList(doc["apps"]), x)
 	filesPlace["free"] = math.Max(asNum(filesPlace["free"])-total, 0)
@@ -282,6 +285,23 @@ func (f *devFake) appSetup(w http.ResponseWriter, r *http.Request) any {
 	case x["adding"] != nil:
 		return appRefuse(http.StatusConflict, "adding")
 	}
+	// A ready-made setup (userapps' list, as the document has it): its one
+	// file, which the fake downloads in steps.
+	if req.Ready != "" {
+		var rd map[string]any
+		for _, v := range asList(f.doc("apps")["ready"]) {
+			if m := asObj(v); asStr(m["id"]) == req.Ready {
+				rd = m
+			}
+		}
+		switch {
+		case len(req.Files) > 0 || req.Installer != "":
+			return refused(w, http.StatusBadRequest, "a ready-made setup comes with no files")
+		case rd == nil:
+			return refused(w, http.StatusBadRequest, fmt.Sprintf("%q is no ready-made setup", req.Ready))
+		}
+		req.Files, req.Installer = []userapps.File{{Path: asStr(rd["file"]), Size: int64(asNum(rd["size"]))}}, asStr(rd["file"])
+	}
 	if _, _, err := userapps.SetupIn(req, userapps.AddedName(userapps.MaxAdded)); err != nil {
 		return refused(w, http.StatusBadRequest, err.Error())
 	}
@@ -317,29 +337,46 @@ func (f *devFake) appSetup(w http.ResponseWriter, r *http.Request) any {
 	if need, free := total+lack, asNum(place["free"]); need > free {
 		return fakeStatus{http.StatusInsufficientStorage, map[string]any{"code": userapps.ErrNoSpace, "need": need, "free": free, "disk": filesDisk}}
 	}
-	x["adding"] = map[string]any{"folder": top, "files": list, "bytes": total, "received": 0.0, "installer": inst}
+	x["adding"] = map[string]any{"folder": top, "files": list, "bytes": total, "received": 0.0, "installer": inst, "ready": req.Ready, "error": ""}
 	place["free"] = math.Max(asNum(place["free"])-total, 0)
+	if req.Ready != "" {
+		x["job"] = map[string]any{"kind": "fetch", "bytes": 0.0, "total": total}
+		f.appLaterLocked("fetch", asStr(x["id"]), appTick)
+	}
 	f.appsChangedLocked()
 	return fakeStatus{http.StatusCreated, x}
 }
 
-func (f *devFake) appSetupFinish(w http.ResponseWriter, r *http.Request) any {
+// appSetupFetch is POST /apps/{id}/setup/fetch: a ready-made setup's
+// download, tried again from what it has.
+func (f *devFake) appSetupFetch(w http.ResponseWriter, r *http.Request) any {
 	x := f.appLocked(r.PathValue("id"))
+	ad := map[string]any{}
+	if x != nil {
+		ad = asObj(x["adding"])
+	}
 	switch {
 	case x == nil:
 		return appMissing(w)
-	case x["adding"] == nil:
-		return x
+	case asStr(ad["ready"]) == "":
+		return appRefuse(http.StatusConflict, "no-setup")
 	case appBusy(x):
 		return appRefuse(http.StatusConflict, "busy")
 	}
+	ad["error"] = ""
+	x["job"] = map[string]any{"kind": "fetch", "bytes": asNum(ad["received"]), "total": asNum(ad["bytes"])}
+	f.appLaterLocked("fetch", asStr(x["id"]), appTick)
+	f.appsChangedLocked()
+	return x
+}
+
+// appSetupDone adds the setup being added to x, every file of which is
+// there (userapps.FinishSetup).
+func appSetupDone(x map[string]any) {
 	ad := asObj(x["adding"])
 	var files []userapps.File
 	for _, fl := range asList(ad["files"]) {
 		m := asObj(fl)
-		if asNum(m["received"]) < asNum(m["size"]) {
-			return appRefuse(http.StatusConflict, "incomplete")
-		}
 		files = append(files, userapps.File{Path: asStr(m["path"]), Size: int64(asNum(m["size"]))})
 	}
 	inst := asStr(ad["installer"])
@@ -350,8 +387,29 @@ func (f *devFake) appSetupFinish(w http.ResponseWriter, r *http.Request) any {
 		}
 	}
 	x["installers"], x["installer"], x["adding"] = list, inst, nil
+	if id := asStr(ad["ready"]); id != "" {
+		x["ready"] = append(asList(x["ready"]), map[string]any{"installer": inst, "id": id})
+	}
 	x["phase"], x["error"] = userapps.PhaseInstall, ""
 	x["used"] = asNum(x["used"]) + asNum(ad["bytes"])
+}
+
+func (f *devFake) appSetupFinish(w http.ResponseWriter, r *http.Request) any {
+	x := f.appLocked(r.PathValue("id"))
+	switch {
+	case x == nil:
+		return appMissing(w)
+	case x["adding"] == nil || asStr(asObj(x["adding"])["ready"]) != "":
+		return x
+	case appBusy(x):
+		return appRefuse(http.StatusConflict, "busy")
+	}
+	for _, fl := range asList(asObj(x["adding"])["files"]) {
+		if m := asObj(fl); asNum(m["received"]) < asNum(m["size"]) {
+			return appRefuse(http.StatusConflict, "incomplete")
+		}
+	}
+	appSetupDone(x)
 	f.appsChangedLocked()
 	return x
 }
@@ -363,13 +421,13 @@ func (f *devFake) appSetupCancel(w http.ResponseWriter, r *http.Request) any {
 		return appMissing(w)
 	case x["adding"] == nil:
 		return appRefuse(http.StatusConflict, "no-setup")
-	case appBusy(x):
+	case appBusy(x) && asObj(x["job"])["kind"] != "fetch": // a cancel stops its download
 		return appRefuse(http.StatusConflict, "busy")
 	}
 	if place := f.placeLocked(appFilesDisk(x)); place != nil {
 		place["free"] = asNum(place["free"]) + asNum(asObj(x["adding"])["bytes"])
 	}
-	x["adding"] = nil
+	x["adding"], x["job"] = nil, nil
 	f.appsChangedLocked()
 	return x
 }
@@ -409,7 +467,7 @@ func (f *devFake) appChunkOf(w http.ResponseWriter, r *http.Request, setup bool)
 	}
 	up := x // what counts the bytes: the app, or the setup being added
 	if setup {
-		if x["adding"] == nil {
+		if x["adding"] == nil || asStr(asObj(x["adding"])["ready"]) != "" {
 			return appRefuse(http.StatusConflict, "no-setup")
 		}
 		up = asObj(x["adding"])
@@ -729,7 +787,7 @@ func (f *devFake) appRemove(w http.ResponseWriter, r *http.Request) any {
 		return appMissing(w)
 	case x["running"] == true:
 		return appRefuse(http.StatusConflict, "running")
-	case appBusy(x) && asObj(x["job"])["kind"] != "verify": // a removal stops a check
+	case appBusy(x) && asObj(x["job"])["kind"] != "verify" && asObj(x["job"])["kind"] != "fetch": // a removal stops a check or a download
 		return appRefuse(http.StatusConflict, "busy")
 	}
 	doc := f.doc("apps")
@@ -878,6 +936,22 @@ func (f *devFake) appStepLocked(kind, id string) {
 		if userapps.HasChecksums(appFiles(x)) {
 			x["checked"] = userapps.CheckedOK
 		}
+	case "fetch":
+		ad := asObj(x["adding"])
+		if job["kind"] != "fetch" || asStr(ad["ready"]) == "" {
+			return
+		}
+		total := asNum(job["total"])
+		done := math.Min(total, asNum(job["bytes"])+math.Ceil(total/appFetchSteps))
+		ad["received"] = done
+		asObj(asList(ad["files"])[0])["received"] = done
+		if done < total {
+			x["job"] = map[string]any{"kind": "fetch", "bytes": done, "total": total}
+			f.appLaterLocked("fetch", id, appTick)
+			break
+		}
+		x["job"] = nil
+		appSetupDone(x)
 	case "run-end":
 		if x["running"] != true {
 			return
@@ -905,6 +979,8 @@ func (f *devFake) resumeAppsLocked() {
 			f.appLaterLocked("scan", id, appTick)
 		case asObj(x["job"])["kind"] == "verify":
 			f.appLaterLocked("verify", id, appTick)
+		case asObj(x["job"])["kind"] == "fetch":
+			f.appLaterLocked("fetch", id, appTick)
 		case x["running"] == true:
 			f.appRunLocked(x)
 		}
@@ -1221,5 +1297,22 @@ func TestAppFakeID(t *testing.T) {
 		if got := appFakeID(n); got != want || !userapps.ValidID(got) {
 			t.Errorf("appFakeID(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+// The base fixture lists the ready-made setups as vosd does.
+func TestAppsReadyFixture(t *testing.T) {
+	raw, err := os.ReadFile("fixtures/base/apps.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Ready []userapps.DocReady `json:"ready"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(doc.Ready, userapps.ReadyList()) {
+		t.Errorf("fixtures/base/apps.json lists\n%+v\nvosd lists\n%+v", doc.Ready, userapps.ReadyList())
 	}
 }

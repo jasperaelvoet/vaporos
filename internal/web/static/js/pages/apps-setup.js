@@ -1,7 +1,9 @@
 // pages/apps-setup.js: System › Apps' setup sheet (docs/CONTRACTS.md "Apps",
-// Adding a setup): an installer an installed app still needs, with the
-// files beside it, chosen or dropped. It sends POST /apps/{id}/setup and
-// hands the app and its File objects to the page, which uploads them.
+// Adding a setup and Ready-made setups): an installer an installed app
+// still needs, one of the ready-made list (the box downloads it) or the
+// person's own with the files beside it, chosen or dropped. It sends POST
+// /apps/{id}/setup and hands the app and its File objects to the page,
+// which uploads them.
 
 import { api, errorText } from '../core/api.js';
 import { byId, h } from '../core/dom.js';
@@ -38,8 +40,10 @@ export function setup(x, doc, { invoker, added }) {
   byId('apps-setup-error').textContent = '';
   byId('apps-setup-title').textContent = `Add a setup to ${x.name}`;
   markBusy(byId('apps-setup-go'), false);
+  ready();
   show();
-  return openSheet(byId('apps-setup-sheet'), { invoker, initialFocus: byId('apps-setup-pick-files') });
+  // With a ready-made list the title takes focus: the list comes first.
+  return openSheet(byId('apps-setup-sheet'), { invoker, initialFocus: byId((doc.ready || []).length ? 'apps-setup-title' : 'apps-setup-pick-files') });
 }
 
 function wire() {
@@ -73,6 +77,40 @@ function wire() {
   form().addEventListener('submit', submit);
   // The folder picker is there only where the browser has one.
   byId('apps-setup-pick-dir').hidden = !('webkitdirectory' in byId('apps-setup-dir'));
+}
+
+// ready draws the ready-made list: a press adds that one at once.
+function ready() {
+  const rows = (S.doc.ready || []).map((r) => h('li', { class: 'apps-ready-row' },
+    h('span', { class: 'apps-option-text' }, h('span', { class: 'apps-option-name', text: r.name }), h('span', { class: 'apps-option-sub', text: `${bytes(r.size)} · ${r.about}` })),
+    h('button', { class: 'btn small ghost', type: 'button', onclick: (e) => addReady(r, e.currentTarget) }, 'Add', h('span', { class: 'sr-only', text: ` ${r.name}` }))));
+  byId('apps-setup-ready').hidden = !rows.length;
+  byId('apps-setup-ready-list').replaceChildren(...rows);
+  byId('apps-setup-ready-error').textContent = '';
+}
+
+async function addReady(r, btn) {
+  if (form().querySelector('[aria-busy="true"]')) return;
+  const out = byId('apps-setup-ready-error');
+  out.textContent = (place() && F.spaceError(place(), r.size)) || '';
+  if (out.textContent) return;
+  markBusy(btn, true);
+  try {
+    const app = await api('POST', `/apps/${enc(S.x.id)}/setup`, { ready: r.id });
+    form().dataset.dirty = 'false';
+    closeSheet(byId('apps-setup-sheet'));
+    S.added(app, new Map());
+  } catch (err) {
+    out.textContent = await refused(err);
+  } finally {
+    markBusy(btn, false);
+  }
+}
+
+// refused is why the box took no setup; a full drive in the page's words.
+async function refused(err) {
+  const b = err && err.body;
+  return (err && err.status === 507 && b && F.spaceError({ ...(place() || { ok: true }), free: b.free }, b.need)) || errorText(err);
 }
 
 function pick(id) {
@@ -140,7 +178,7 @@ const place = () => (S.doc.places || []).find((p) => p.disk === (S.x.files_disk 
 async function submit(e) {
   e.preventDefault();
   const go = byId('apps-setup-go');
-  if (go.getAttribute('aria-busy') === 'true') return;
+  if (form().querySelector('[aria-busy="true"]')) return;
   const P = plan();
   const many = P.installers.length > 1;
   const inst = many ? byId('apps-setup-installer').value : P.installer;
@@ -167,9 +205,6 @@ async function submit(e) {
     S.added(app, files);
   } catch (err) {
     markBusy(go, false);
-    const b = err && err.body;
-    byId('apps-setup-error').textContent = err && err.status === 507 && b
-      ? F.spaceError({ ...(place() || { ok: true }), free: b.free }, b.need) || (await errorText(err))
-      : await errorText(err);
+    byId('apps-setup-error').textContent = await refused(err);
   }
 }

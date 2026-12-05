@@ -147,7 +147,7 @@ function card(x) {
     cards.set(x.id, li);
   }
   const up = mine(x);
-  const L = W.look(x, up);
+  const L = W.look(x, up, doc);
   li.dataset.state = L.fault ? 'fault' : '';
   li.toggleAttribute('data-warm', L.warm);
   li.toggleAttribute('data-running', !!x.running);
@@ -212,11 +212,11 @@ function actions(li, x, up) {
   const many = (x.installers || []).length > 1;
   const change = many && W.installs(x) && x.state === 'ready' && x.phase === 'install' && !still;
   const check = W.verifyAt(x) === 'card';
-  // A removal stops a check of its files.
-  const removable = !still || (!x.running && x.job.kind === 'verify');
+  // A removal stops a check of its files, or a setup's download.
+  const removable = !still || (!x.running && ['verify', 'fetch'].includes(x.job.kind));
   const addable = W.canAddSetup(x, doc);
   const sig = [removable, W.canStart(x, doc), uploading, resend, receiving && !complete(x), x.source, W.canPick(x), !!x.target, again, change, many, st === 'deleted', x.state, x.name, still, check,
-    addable, !!x.adding, U && U.files.length, U && W.inFolder(U)];
+    addable, !!x.adding, U && U.files.length, U && W.inFolder(U), W.retry(x)];
   const box = part(li, 'actions');
   if (changed(li, 'actions', sig)) {
     const had = box.contains(document.activeElement) ? document.activeElement.dataset.act : '';
@@ -232,6 +232,7 @@ function actions(li, x, up) {
     if (receiving && !uploading && !complete(x)) {
       kids.push(button('choose', resend ? 'ghost' : 'primary', W.inFolder(U.setup ? U : x) ? 'Choose the folder' : U.files.length > 1 ? 'Choose the files' : 'Choose the file', of, () => repick(x.id)));
     }
+    if (W.retry(x)) kids.push(button('retry', 'primary', 'Try again', ` to download ${x.name}'s setup`, (b) => retrySetup(x.id, b)));
     if (x.adding) kids.push(button('cancel-setup', 'ghost', 'Cancel setup', ` for ${x.name}`, (b) => cancelSetup(x.id, b)));
     if (W.canPick(x)) kids.push(button('pick', x.target ? 'ghost' : 'primary', x.target ? 'Change program' : 'Choose program', ` for ${x.name}`, (b) => pick(x.id, b)));
     if (check) kids.push(button('verify', 'ghost', 'Check files again', ` of ${x.name}`, (b) => verify(x.id, b)));
@@ -246,7 +247,7 @@ function actions(li, x, up) {
       const same = box.querySelector(`[data-act="${had}"]`);
       // Pause becomes Go on, and Go on Pause: the same upload's next step.
       // A setup cancelled leaves Add a setup.
-      const next = box.querySelector(had === 'pause' ? '[data-act="go-on"], [data-act="choose"]' : had === 'go-on' || had === 'choose' ? '[data-act="pause"]' : had === 'cancel-setup' ? '[data-act="setup"]' : ':not(*)');
+      const next = box.querySelector(had === 'pause' ? '[data-act="go-on"], [data-act="choose"]' : had === 'go-on' || had === 'choose' ? '[data-act="pause"]' : had === 'cancel-setup' ? '[data-act="setup"]' : had === 'retry' ? '[data-act="cancel-setup"]' : ':not(*)');
       (same || next || part(li, 'name')).focus({ preventScroll: true });
     }
   }
@@ -330,6 +331,11 @@ async function addSetup(id, btn) {
   refocus(id, btn, 'pause');
 }
 
+async function retrySetup(id, btn) {
+  await uploader().then((u) => u.retry(id, btn), fail);
+  refocus(id, btn, 'cancel-setup');
+}
+
 async function cancelSetup(id, btn) {
   await uploader().then((u) => u.cancel(id, btn), fail);
   refocus(id, btn, 'setup');
@@ -402,7 +408,7 @@ function paint(id) {
 // The upload itself is apps-upload.js, loaded when one starts.
 let engine = null;
 function uploader() {
-  engine ||= import('./apps-upload.js').then((m) => m.uploads({ find, limits: () => (doc && doc.limits) || {}, ups, finished, what, fresh, mark, mine, local, complete, merge, paint, fail, confirm }));
+  engine ||= import('./apps-upload.js').then((m) => m.uploads({ find, doc: () => doc, limits: () => (doc && doc.limits) || {}, ups, finished, what, fresh, mark, mine, local, complete, merge, paint, fail, confirm }));
   engine.catch(() => {
     engine = null;
   });

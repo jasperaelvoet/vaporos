@@ -275,7 +275,7 @@ func (s *Service) Remove(id string) error {
 			break
 		}
 		cur := s.states[id]
-		if stopped || cur.op != "verify" || cur.stop == nil {
+		if stopped || (cur.op != "verify" && cur.op != "fetch") || cur.stop == nil {
 			s.mu.Unlock()
 			return refuse(409, "busy")
 		}

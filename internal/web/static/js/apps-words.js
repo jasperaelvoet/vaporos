@@ -24,19 +24,32 @@ export const inFolder = (x) => x.source === 'folder' || list(x.files).some((f) =
 // split: its installer is kept on another drive than the one it installs to.
 export const split = (x) => !!(x && x.files_disk && x.files_disk !== x.disk);
 
+// entry is the ready-made setup id of the document's list (GET /apps, ready).
+const entry = (doc, id) => (id && list(doc && doc.ready).find((r) => r && r.id === id)) || null;
 // adding is the setup being added to an installed app (Apps, Adding a
 // setup) as an upload: its files' paths and its installer less their
-// added-<n> folder, as they were chosen. null when none is.
-export function adding(x) {
+// added-<n> folder, as they were chosen. A ready-made one (ready, its id)
+// goes by its name in the document's list. null when none is.
+export function adding(x, doc = null) {
   const ad = x && x.adding;
   if (!ad) return null;
   const cut = String(ad.folder || '').length + 1;
   const rel = (p) => String(p || '').slice(cut);
-  return { files: list(ad.files).map((f) => ({ ...f, path: rel(f.path) })), bytes: Number(ad.bytes) || 0, received: Number(ad.received) || 0, installer: rel(ad.installer), name: base(ad.installer) };
+  return { files: list(ad.files).map((f) => ({ ...f, path: rel(f.path) })), bytes: Number(ad.bytes) || 0, received: Number(ad.received) || 0, installer: rel(ad.installer),
+    name: (entry(doc, ad.ready) || { name: base(ad.installer) }).name, ready: String(ad.ready || ''), error: String(ad.error || '') };
 }
 // upload is what a card's upload is of: the app's own files while it
-// receives them, else the setup being added, else null.
-export const upload = (x) => (x.state === 'receiving' ? { files: list(x.files), bytes: Number(x.bytes) || 0, received: Number(x.received) || 0, setup: false } : adding(x) ? { ...adding(x), setup: true } : null);
+// receives them, else the setup being added from this browser (a
+// ready-made one is downloaded by the box), else null.
+export const upload = (x) => (x.state === 'receiving' ? { files: list(x.files), bytes: Number(x.bytes) || 0, received: Number(x.received) || 0, setup: false } : adding(x) && !adding(x).ready ? { ...adding(x), setup: true } : null);
+// readyOf is the ready-made setup x's installer is (the app's ready),
+// null for any other; its install run asks nothing.
+export const readyOf = (x, doc) => entry(doc, (list(x.ready).find((r) => r && r.installer === x.installer) || {}).id);
+// The words of a ready-made setup's download that failed (adding.error).
+const FETCH = {
+  mismatch: (n) => `${n} isn't the file VaporOS knows any more. Update VaporOS, or download it yourself and add it as your own setup.`,
+  'no-space': (n, x) => `There's no room for ${n} on ${filesDrive(x)}. Free some space, then try again.`,
+};
 // addedSetup: the installer that runs next is a setup added later, which
 // waits for no check of the app's own files.
 export const addedSetup = (x) => /^added-[1-9]\d{0,2}\//.test(String((x && x.installer) || ''));
@@ -152,7 +165,7 @@ export function stages(x) {
 // that says what comes next, the Steam line and whether it can be played
 // (the name takes the warm cut). up is this tab's upload of it, if any:
 // {active, rate, error}.
-export function look(x, up = null) {
+export function look(x, up = null, doc = null) {
   const name = x.name || 'This app';
   const st = (x.steam && x.steam.status) || 'off';
   const out = { plain: '', fault: false, line: '', hint: '', bar: null, pending: st === 'pending', warm: false };
@@ -181,7 +194,17 @@ export function look(x, up = null) {
     else out.line = `Choose ${inFolder(x) ? 'the same folder' : x.files && x.files.length > 1 ? 'the same files' : 'the same file'} to go on.`;
     return out;
   }
-  const ad = adding(x);
+  const ad = adding(x, doc);
+  if (ad && ad.ready) {
+    // A ready-made setup: the box downloads it.
+    const n = ad.name;
+    const failed = retry(x);
+    out.plain = failed ? 'Download failed' : 'Downloading a setup';
+    out.bar = { value: ad.bytes > 0 ? percent((ad.received / ad.bytes) * 100) : 100, text: of(ad.received, ad.bytes) };
+    out.line = failed ? (FETCH[ad.error] || ((m) => `VaporOS couldn't download ${m}. Check that it's online, then try again.`))(n, x)
+      : `VaporOS downloads ${n} and adds it to ${name}. You can close this page.`;
+    return out;
+  }
   if (ad) {
     const done = ad.received >= ad.bytes;
     out.plain = up && up.active ? 'Adding a setup' : done ? 'Setup uploaded' : 'Setup paused';
@@ -230,13 +253,17 @@ export function look(x, up = null) {
   }
   if (x.phase === 'install') {
     out.plain = 'Ready to install';
+    const rd = addedSetup(x) && readyOf(x, doc);
+    const what = rd ? `install ${rd.name}` : `run ${base(x.installer)}`;
     if (st === 'deleted' || st === 'off') out.line = tile[st];
     else if (x.error === 'nothing-found') out.line = `The installer left nothing to start. Start ${name} in Steam to run it again.`;
-    else if (addedSetup(x)) out.line = st === 'added' ? `Start ${name} in Steam to run ${base(x.installer)} in your stream.` : `Once its tile shows, start it in Steam to run ${base(x.installer)}.`;
+    else if (addedSetup(x)) out.line = st === 'added' ? `Start ${name} in Steam to ${what}${rd ? '' : ' in your stream'}.` : `Once its tile shows, start it in Steam to ${what}.`;
     else out.line = st === 'added' ? `Start ${name} in Steam to run its installer in your stream.` : `Once its tile shows, start it in Steam to run its installer.`;
-    // A setup added later may well be the DirectX or Visual C++ the hint
-    // says to untick.
-    out.hint = addedSetup(x) ? `It installs into ${name}'s own Windows. When it closes, ${name} starts as before.` : INSTALL_HINT;
+    // A ready-made one asks nothing, and may show nothing either. Any
+    // other added later may well be the DirectX or Visual C++ the hint says
+    // to untick.
+    out.hint = rd ? `It installs by itself into ${name}'s own Windows, and the screen can stay empty for a few minutes. When it's done, ${name} starts as before.`
+      : addedSetup(x) ? `It installs into ${name}'s own Windows. When it closes, ${name} starts as before.` : INSTALL_HINT;
     return out;
   }
   if (!x.target) {
@@ -266,6 +293,9 @@ export const reachable = (x) => !needs(x).some((d) => d && d.connected === false
 // (an installer not while the hook says damaged or verifying).
 export const canStart = (x, doc) => !!(doc && doc.streaming) && reachable(x) && x.state === 'ready' && !x.running && !!x.steam && x.steam.status === 'added' && (x.phase === 'install' ? addedSetup(x) || (!damaged(x) && !due(x) && !checking(x)) : !!x.target);
 
+// retry: a ready-made setup's download failed and can be tried again.
+export const retry = (x) => !!(x.adding && x.adding.ready && x.adding.error && !x.job);
+
 // canAddSetup: Add a setup, for an installed app with nothing else going
 // on, from the home network, while the drive with its installers is there.
 export const canAddSetup = (x, doc) => installs(x) && x.state === 'ready' && x.phase === 'play' && !x.adding && !x.job && !x.running && !!doc && doc.local !== false && !(filesDriveOf(x) && filesDriveOf(x).connected === false);
@@ -291,7 +321,7 @@ export function rowLine(doc) {
   const pending = xs.filter((x) => x.steam && x.steam.status === 'pending').length;
   if (failed) return [`${head} · ${failed} ${failed === 1 ? 'needs' : 'need'} attention`, 'cold'];
   if (up) return [`${head} · uploading ${up.name} · ${share(up)}%`, 'hot'];
-  if (setup) return [`${head} · adding a setup to ${setup.name}`, 'hot'];
+  if (setup) return retry(setup) ? [`${head} · a setup for ${setup.name} didn't download`, 'cold'] : [`${head} · adding a setup to ${setup.name}`, 'hot'];
   if (unpack) return [`${head} · unpacking ${unpack.name}`, 'hot'];
   if (check) return [`${head} · checking ${check.name}'s files`, 'hot'];
   if (pending) return [`${head} · ${plural(pending, 'new tile')} ${pending === 1 ? 'waits' : 'wait'} for Steam`, 'warm'];

@@ -130,6 +130,7 @@ export const PRESETS = [
   { name: 'apps-split', group: 'apps', topics: ['system', 'apps'] },
   { name: 'apps-verify', group: 'apps', topics: ['system', 'apps'] },
   { name: 'apps-setup', group: 'apps', topics: ['system', 'apps'] },
+  { name: 'apps-fetch', group: 'apps', topics: ['system', 'apps'] },
   {
     name: 'installer-code',
     group: 'installer',

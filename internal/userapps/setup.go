@@ -2,6 +2,7 @@ package userapps
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,16 +10,19 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jasperaelvoet/vaporos/internal/gamedrive"
 	"github.com/jasperaelvoet/vaporos/internal/gamerfs"
 )
 
 // SetupRequest is POST /apps/{id}/setup's body: the setup's files, their
-// paths relative to it, and the installer among them that runs.
+// paths relative to it, and the installer among them that runs; or ready,
+// the id of a ready-made setup VaporOS downloads, and nothing else.
 type SetupRequest struct {
 	Files     []File `json:"files"`
 	Installer string `json:"installer"`
+	Ready     string `json:"ready"`
 }
 
 // SetupIn is req as the record holds it in the folder top (an
@@ -79,6 +83,16 @@ func (s *Service) AddSetup(id string, req SetupRequest) (*App, error) {
 			return refuse(409, "not-ready")
 		case x.Adding != nil:
 			return refuse(409, "adding")
+		}
+		if req.Ready != "" {
+			rd := ReadyByID(req.Ready)
+			switch {
+			case len(req.Files) > 0 || req.Installer != "":
+				return badRequest("a ready-made setup comes with no files")
+			case rd == nil:
+				return badRequest("%q is no ready-made setup", req.Ready)
+			}
+			req.Files, req.Installer = []File{{Path: rd.File, Size: rd.Size}}, rd.File
 		}
 		// The rules first, in a folder that stands for the one chosen below.
 		files, inst, err := SetupIn(req, AddedName(MaxAdded))
@@ -141,7 +155,7 @@ func (s *Service) AddSetup(id string, req SetupRequest) (*App, error) {
 		if err != nil {
 			return badRequest("%v", err)
 		}
-		x.Adding = &Adding{Files: files, Installer: inst, Created: Timestamp(s.now())}
+		x.Adding = &Adding{Files: files, Installer: inst, Created: Timestamp(s.now()), Ready: req.Ready}
 		if err := x.Validate(); err != nil {
 			return badRequest("%v", err)
 		}
@@ -157,7 +171,10 @@ func (s *Service) AddSetup(id string, req SetupRequest) (*App, error) {
 	}
 	st := s.state(id)
 	st.op = "setup"
-	st.addReceived = make([]int64, len(a.Adding.Files))
+	st.addReceived, st.fetchErr = nil, ""
+	if a.Adding.Ready == "" {
+		st.addReceived = make([]int64, len(a.Adding.Files))
+	}
 	s.mu.Unlock()
 
 	if err := s.makeAdding(a); err != nil {
@@ -166,8 +183,116 @@ func (s *Service) AddSetup(id string, req SetupRequest) (*App, error) {
 		s.end(id)
 		return nil, fmt.Errorf("making the setup's folders: %w", err)
 	}
-	s.end(id)
+	if a.Adding.Ready == "" {
+		s.end(id)
+		return a, nil
+	}
+	// A ready-made setup: the op goes on as its download.
+	s.mu.Lock()
+	st.op, st.job = "fetch", &Job{Kind: "fetch"}
+	s.mu.Unlock()
+	s.changed()
+	s.background(func(ctx context.Context) { s.fetchSetup(ctx, id) })
 	return a, nil
+}
+
+// fetchSetup downloads the ready-made setup being added to app id (its
+// op "fetch" held) and adds it once it is there and is the file the list
+// names. A download that fails is said on the setup (GET /apps,
+// adding.error) until it is tried again or cancelled; vosd's stop, a
+// cancel, a removal or a drive that is not there leave nothing said, so
+// it goes on at the next start or when the drive is back.
+func (s *Service) fetchSetup(ctx context.Context, id string) {
+	ctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	s.mu.Lock()
+	st := s.state(id)
+	st.stop, st.done, st.fetchErr = stop, done, ""
+	var a *App
+	if r, err := s.load(); err == nil {
+		if x := r.Find(id); x != nil {
+			a = x.Clone()
+		}
+	}
+	s.mu.Unlock()
+	failed := func(code string) {
+		s.mu.Lock()
+		st.fetchErr = code
+		s.mu.Unlock()
+	}
+	defer func() {
+		stop()
+		s.mu.Lock()
+		if st.done == done {
+			st.stop, st.done = nil, nil
+		}
+		s.mu.Unlock()
+		s.end(id)
+		close(done)
+	}()
+	if a == nil || a.Adding == nil || a.Adding.Ready == "" {
+		return
+	}
+	if ReadyByID(a.Adding.Ready) == nil {
+		// A list that no longer has it: nothing to download.
+		log.Printf("apps: %s: this VaporOS has no ready-made setup %q; dropping it", id, a.Adding.Ready)
+		s.dropAdding(id, a)
+		return
+	}
+	ms, err := s.mounts()
+	if err == nil {
+		_, err = LocateFiles(ms, a)
+	}
+	if err != nil {
+		log.Printf("apps: %s: the download of %s waits for its drive: %v", id, a.Adding.Ready, err)
+		return
+	}
+	err = s.runJob(ctx, "fetch", fetchLimit, []string{"fetch", "--files-root", a.FilesRoot()}, nil, s.jobProgress(id))
+	if err != nil {
+		code := refusedCode(err)
+		log.Printf("apps: %s: downloading %s: %v", id, a.Adding.Ready, err)
+		switch {
+		case ctx.Err() != nil || code == CodeNotConnected || code == CodeFilesMissing:
+		case code == CodeMismatch || code == ErrNoSpace:
+			failed(code)
+		default:
+			failed(CodeFetchFailed)
+		}
+		return
+	}
+	s.mu.Lock()
+	st.op, st.job, st.addReceived = "finish", nil, nil
+	s.mu.Unlock()
+	if _, err := s.finishSetup(id, a, st); err != nil {
+		log.Printf("apps: %s: adding %s: %v", id, a.Adding.Ready, err)
+		if ctx.Err() == nil {
+			failed(CodeFetchFailed)
+		}
+	}
+}
+
+// RetrySetup downloads the ready-made setup being added to app id again,
+// from what the box has of it (POST /apps/{id}/setup/fetch).
+func (s *Service) RetrySetup(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.load()
+	if err != nil {
+		return err
+	}
+	a := r.Find(id)
+	switch {
+	case a == nil:
+		return &apiError{404, map[string]any{"error": "no such app"}}
+	case a.Adding == nil || a.Adding.Ready == "":
+		return refuse(409, "no-setup")
+	case !s.begin(id, "fetch"):
+		return refuse(409, "busy")
+	}
+	st := s.states[id]
+	st.job, st.fetchErr = &Job{Kind: "fetch"}, ""
+	s.background(func(ctx context.Context) { s.fetchSetup(ctx, id) })
+	return nil
 }
 
 // makeAdding makes the folders of the setup being added to a, and each
@@ -264,7 +389,8 @@ func (s *Service) FinishSetup(id string) (*App, error) {
 		s.mu.Unlock()
 		return nil, &apiError{404, map[string]any{"error": "no such app"}}
 	}
-	if a.Adding == nil {
+	// A ready-made setup is added by its download alone.
+	if a.Adding == nil || a.Adding.Ready != "" {
 		s.mu.Unlock()
 		return a.Clone(), nil
 	}
@@ -274,18 +400,23 @@ func (s *Service) FinishSetup(id string) (*App, error) {
 	}
 	st := s.states[id]
 	s.mu.Unlock()
+	out, err := s.finishSetup(id, a.Clone(), st)
+	s.end(id)
+	return out, err
+}
 
-	a = a.Clone()
+// finishSetup is FinishSetup's work on a, with the app's op held: the
+// caller ends it.
+func (s *Service) finishSetup(id string, a *App, st *appState) (*App, error) {
 	if err := s.complete(id, a, true, st); err != nil {
 		s.mu.Lock()
 		st.addReceived = nil // read from the drive again next time
 		s.mu.Unlock()
-		s.end(id)
 		return nil, err
 	}
 	s.mu.Lock()
 	var out *App
-	_, err = s.change(func(r *Record) error {
+	_, err := s.change(func(r *Record) error {
 		x := r.Find(id)
 		if x == nil {
 			return &apiError{404, map[string]any{"error": "no such app"}}
@@ -309,6 +440,12 @@ func (s *Service) FinishSetup(id string) (*App, error) {
 		x.Installers = withInstallers(x.Installers, more...)
 		x.Installer, x.Adding = ad.Installer, nil
 		x.Phase, x.Error = PhaseInstall, ""
+		if ad.Ready != "" {
+			if x.Ready == nil {
+				x.Ready = map[string]string{}
+			}
+			x.Ready[ad.Installer] = ad.Ready
+		}
 		if x.Split() {
 			x.FilesUsed += bytes
 		} else {
@@ -324,7 +461,6 @@ func (s *Service) FinishSetup(id string) (*App, error) {
 		st.addReceived = nil
 	}
 	s.mu.Unlock()
-	s.end(id)
 	if err != nil {
 		return nil, err
 	}
@@ -334,28 +470,45 @@ func (s *Service) FinishSetup(id string) (*App, error) {
 // CancelSetup drops the setup being added to app id and deletes what it
 // received (DELETE /apps/{id}/setup).
 func (s *Service) CancelSetup(id string) error {
-	s.mu.Lock()
-	r, err := s.load()
-	if err != nil {
+	var st *appState
+	var a *App
+	for stopped := false; ; stopped = true {
+		s.mu.Lock()
+		r, err := s.load()
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		a = r.Find(id)
+		switch {
+		case a == nil:
+			s.mu.Unlock()
+			return &apiError{404, map[string]any{"error": "no such app"}}
+		case a.Adding == nil:
+			s.mu.Unlock()
+			return refuse(409, "no-setup")
+		}
+		if s.begin(id, "setup") {
+			st = s.states[id]
+			st.fetchErr = ""
+			a = a.Clone()
+			s.mu.Unlock()
+			break
+		}
+		// A ready-made setup's download is stopped first.
+		cur := s.states[id]
+		if stopped || cur.op != "fetch" || cur.stop == nil {
+			s.mu.Unlock()
+			return refuse(409, "busy")
+		}
+		stop, done := cur.stop, cur.done
 		s.mu.Unlock()
-		return err
+		stop()
+		select {
+		case <-done:
+		case <-time.After(removeWait):
+		}
 	}
-	a := r.Find(id)
-	switch {
-	case a == nil:
-		err = &apiError{404, map[string]any{"error": "no such app"}}
-	case a.Adding == nil:
-		err = refuse(409, "no-setup")
-	case !s.begin(id, "setup"):
-		err = refuse(409, "busy")
-	}
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	st := s.states[id]
-	a = a.Clone()
-	s.mu.Unlock()
 	st.up.Lock() // a chunk under way ends first
 	st.up.Unlock()
 	s.dropAdding(id, a)

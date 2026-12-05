@@ -1,5 +1,5 @@
 {
-  "description": "Apps: what adding, uploading, changing and starting an app refuse (names, files, the installer, targets, arguments and phases, in userapps' words), an upload in chunks that resumes at what the box has, an archive that unpacks and is scanned, an installer's archive kept on another drive that unpacks into its installers, an installer whose files are checked against their MD5 list at finish and again on request (what Check files again refuses, and a removal that stops a check), an installer that runs in the stream and is scanned when it closes, Restart Steam, a program to choose, Add to Steam again a session's start that adds the pending tiles, and a setup added to an installed app (its rules, its upload, finish and cancel, and that it counts as an upload).",
+  "description": "Apps: what adding, uploading, changing and starting an app refuse (names, files, the installer, targets, arguments and phases, in userapps' words), an upload in chunks that resumes at what the box has, an archive that unpacks and is scanned, an installer's archive kept on another drive that unpacks into its installers, an installer whose files are checked against their MD5 list at finish and again on request (what Check files again refuses, and a removal that stops a check), an installer that runs in the stream and is scanned when it closes, Restart Steam, a program to choose, Add to Steam again a session's start that adds the pending tiles, and a setup added to an installed app (its rules, its upload, finish and cancel, and that it counts as an upload). A ready-made setup picked from the list: what it refuses, its download as a job that takes no bytes from a browser, the setup added once it is there, and a cancel or a removal that stops a download.",
   "vectors": [
     {
       "name": "apps-refusals",
@@ -194,6 +194,30 @@
         {"req": "POST /apps/anewaaaaaab/setup", "body": {"files": [{"path": "setup.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "Two has no installer: only an app that installs takes a setup"}}},
         {"req": "DELETE /apps/aq3x7kd2mwp/setup", "expect": {"status": 200, "body": {"id": "aq3x7kd2mwp", "adding": null, "phase": "install", "installer": "added-1/Runtime/setup.exe"}}},
         {"req": "PUT /apps/aq3x7kd2mwp", "body": {"installer": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe"}, "expect": {"status": 200, "body": {"installer": "setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe"}}}
+      ]
+    },
+    {
+      "name": "apps-ready",
+      "preset": "idle",
+      "ignore_topics": ["power.idle"],
+      "steps": [
+        {"req": "POST /apps/aq3x7kd2mwp/setup/fetch", "body": {}, "expect": {"status": 409, "body": {"reason": "no-setup"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"ready": "nope"}, "expect": {"status": 400, "body": {"error": "\"nope\" is no ready-made setup"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"ready": "vcredist-x64", "files": [{"path": "a.exe", "size": 1}]}, "expect": {"status": 400, "body": {"error": "a ready-made setup comes with no files"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"ready": "vcredist-x64", "installer": "a.exe"}, "expect": {"status": 400, "body": {"error": "a ready-made setup comes with no files"}}},
+        {"req": "POST /apps/ab5rn4tvhq2/setup", "body": {"ready": "vcredist-x64"}, "expect": {"status": 400, "body": {"error": "Cave Story has no installer: only an app that installs takes a setup"}}},
+        {"req": "GET /apps", "passive": true, "expect": {"body": {"ready": [{"id": "dotnet-desktop-8"}, {"id": "dotnet-desktop-10"}, {"id": "vcredist-x64", "file": "VC_redist.x64.exe", "size": 25635768}, {"id": "vcredist-x86"}, {"id": "webview2"}]}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"ready": "vcredist-x64"}, "expect": {"status": 201, "body": {"id": "aq3x7kd2mwp", "phase": "play", "job": {"kind": "fetch", "bytes": 0, "total": 25635768}, "adding": {"folder": "added-1", "files": [{"path": "added-1/VC_redist.x64.exe", "size": 25635768, "received": 0}], "bytes": 25635768, "received": 0, "installer": "added-1/VC_redist.x64.exe", "ready": "vcredist-x64", "error": ""}}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"ready": "vcredist-x86"}, "expect": {"status": 409, "body": {"reason": "adding"}}},
+        {"req": "PUT /apps/aq3x7kd2mwp/setup/files/0?offset=0", "raw": "abcd", "headers": {"Content-Type": "application/octet-stream"}, "expect": {"status": 409, "body": {"reason": "no-setup"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup/fetch", "body": {}, "expect": {"status": 409, "body": {"reason": "busy"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup/finish", "body": {}, "expect": {"status": 200, "body": {"id": "aq3x7kd2mwp", "phase": "play", "adding": {"ready": "vcredist-x64"}}}},
+        {"req": "PUT /apps/aq3x7kd2mwp", "body": {"name": "Heroes"}, "expect": {"status": 409, "body": {"reason": "busy"}}},
+        {"wait": {"topic": "apps.state", "data": {"apps": [{"id": "aq3x7kd2mwp", "phase": "install", "job": null, "adding": null, "installer": "added-1/VC_redist.x64.exe", "installers": ["setup_heroes_of_might_and_magic_3_complete_4.0_(28740).exe", "added-1/VC_redist.x64.exe"], "used": 2343635768}, {}]}}, "expect": {"matched": true}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"ready": "webview2"}, "expect": {"status": 201, "body": {"adding": {"folder": "added-2", "installer": "added-2/MicrosoftEdgeWebView2RuntimeInstallerX64.exe", "ready": "webview2"}, "job": {"kind": "fetch"}}}},
+        {"req": "DELETE /apps/aq3x7kd2mwp/setup", "expect": {"status": 200, "body": {"id": "aq3x7kd2mwp", "adding": null, "job": null, "phase": "install"}}},
+        {"req": "POST /apps/aq3x7kd2mwp/setup", "body": {"ready": "dotnet-desktop-8"}, "expect": {"status": 201, "body": {"adding": {"folder": "added-2", "ready": "dotnet-desktop-8"}}}},
+        {"req": "DELETE /apps/aq3x7kd2mwp", "expect": {"status": 200, "body": {}}}
       ]
     }
   ]

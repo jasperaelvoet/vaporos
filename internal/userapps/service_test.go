@@ -40,6 +40,7 @@ type svcBox struct {
 	unpack    func(args []string, progress func([]byte)) ([]byte, error)
 	check     func(args []string) ([]byte, error)
 	verify    func(ctx context.Context, args []string, progress func([]byte)) ([]byte, error)
+	fetch     func(ctx context.Context, args []string, progress func([]byte)) ([]byte, error)
 	syncs     []string
 	launched  []string
 	restarts  int
@@ -86,9 +87,11 @@ func newSvcBox(t *testing.T) *svcBox {
 	s.run = func(ctx context.Context, args []string, progress func([]byte)) ([]byte, error) {
 		b.mu.Lock()
 		b.jobs = append(b.jobs, slices.Clone(args))
-		scan, unpack, check, verify := b.scan, b.unpack, b.check, b.verify
+		scan, unpack, check, verify, fetch := b.scan, b.unpack, b.check, b.verify, b.fetch
 		b.mu.Unlock()
 		switch {
+		case args[0] == "fetch" && fetch != nil:
+			return fetch(ctx, args, progress)
 		case args[0] == "verify" && verify != nil:
 			return verify(ctx, args, progress)
 		case args[0] == "purge":

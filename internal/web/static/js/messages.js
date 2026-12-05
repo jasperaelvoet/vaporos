@@ -64,6 +64,7 @@ const RULES = [
   ['PUT', '/apps/{x}/files/{x}', 403, 'only from the local network', 'Apps can only be added from your home network.'],
   ['POST', '/apps/{x}/setup', 403, 'only from the local network', 'Setups can only be added from your home network.'],
   ['PUT', '/apps/{x}/setup/files/{x}', 403, 'only from the local network', 'Setups can only be added from your home network.'],
+  ['POST', '/apps/{x}/setup', 400, 'no ready-made setup', "VaporOS doesn't have that setup any more. Reload this page."],
   ['POST', '/apps/{x}/setup', 400, 'no installer', "There's no .exe or .msi among these files. Choose the installer too."],
   ['PUT', '/apps/{x}', 400, 'part of wine', "That's part of Wine, not the app. Choose the app's own .exe."],
   ['PUT', '/apps/{x}', 400, 'arguments:', "VaporOS can't pass these arguments. Use at most 16 words, without % or control characters."],

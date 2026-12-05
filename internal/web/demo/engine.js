@@ -3013,6 +3013,7 @@ const APP_PLAY_RUN = 4000;
 const APP_RESTART = 1200;
 const APP_UNPACK_STEPS = 5;
 const APP_VERIFY_STEPS = 3;
+const APP_FETCH_STEPS = 3;
 const APP_VERIFY_STEP = 2 * 2 ** 30; // a preset's large check can be read before it ends
 const APP_MAX_CHUNK = 16 << 20;
 const APP_TOTAL = 2 ** 40; // userapps.MaxTotalBytes
@@ -3244,6 +3245,22 @@ function appSetupIn(v, top) {
   return { files: own.map((f) => ({ path: top + '/' + f.path, size: f.size })), inst: top + '/' + inst };
 }
 
+// appSetupDone adds the setup being added to x, every file of which is
+// there (userapps.FinishSetup).
+function appSetupDone(x) {
+  const ad = asObj(x.adding);
+  const files = asList(ad.files).map(asObj);
+  const inst = asStr(ad.installer);
+  const more = appRankInstallers('installer', files.map((f) => ({ path: asStr(f.path), size: asNum(f.size) }))).filter((p) => p !== inst);
+  x.installers = [...asList(x.installers), inst, ...more];
+  x.installer = inst;
+  x.adding = null;
+  if (asStr(ad.ready)) x.ready = [...asList(x.ready), { installer: inst, id: asStr(ad.ready) }];
+  x.phase = 'install';
+  x.error = '';
+  x.used = asNum(x.used) + asNum(ad.bytes);
+}
+
 // appUploads counts the uploads under way, apps receiving and setups
 // being added alike, and what those on disk still lack.
 function appUploads(e, disk) {
@@ -3273,7 +3290,7 @@ function appChunk(e, r, setup) {
   if (!(offset >= 0)) return fail(400, 'offset must be the bytes already received');
   const x = findApp(e, r.params.id);
   if (!x) return e.w.appsGone[r.params.id] ? fail(410, 'this app was removed') : appMissing();
-  if (setup && !x.adding) return appRefuse(409, 'no-setup');
+  if (setup && (!x.adding || asStr(asObj(x.adding).ready) !== '')) return appRefuse(409, 'no-setup');
   const up = setup ? asObj(x.adding) : x; // what counts the bytes
   const files = asList(up.files);
   if (n >= files.length) return fail(404, 'no such file');
@@ -3411,6 +3428,22 @@ function appStep(e, kind, id) {
       x.checked = appHasChecksums(x) ? 'ok' : 'unchecked';
       break;
     }
+    case 'fetch': {
+      const ad = asObj(x.adding);
+      if (job.kind !== 'fetch' || asStr(ad.ready) === '') return;
+      const total = asNum(job.total);
+      const done = Math.min(total, asNum(job.bytes) + Math.ceil(total / APP_FETCH_STEPS));
+      ad.received = done;
+      asObj(asList(ad.files)[0]).received = done;
+      if (done < total) {
+        x.job = { kind: 'fetch', bytes: done, total };
+        appLater(e, 'fetch', id, APP_TICK);
+        break;
+      }
+      x.job = null;
+      appSetupDone(x);
+      break;
+    }
     case 'run-end':
       if (x.running !== true) return;
       x.running = false;
@@ -3431,6 +3464,7 @@ function resumeApps(e) {
     if (kind === 'unpack') appLater(e, 'unpack', asStr(x.id), APP_TICK);
     else if (kind === 'scan') appLater(e, 'scan', asStr(x.id), APP_TICK);
     else if (kind === 'verify') appLater(e, 'verify', asStr(x.id), APP_TICK);
+    else if (kind === 'fetch') appLater(e, 'fetch', asStr(x.id), APP_TICK);
     else if (x.running === true) appRun(e, x);
   }
 }
@@ -3539,7 +3573,7 @@ const APPS = [
       state: 'receiving', phase: appInstalls(source) ? 'install' : 'play', error: '',
       files: files.map((f) => ({ path: f.path, size: f.size, received: 0 })), bytes: total, received: 0,
       installer: inst, installers, checked: '', damaged: [], target: '', workdir: '', args: [], candidates: [], used: 0,
-      steam: { status: 'pending' }, running: false, job: null, adding: null,
+      steam: { status: 'pending' }, running: false, job: null, adding: null, ready: [],
     };
     doc.apps = [...asList(doc.apps), x];
     filesPlace.free = Math.max(asNum(filesPlace.free) - total, 0);
@@ -3560,13 +3594,22 @@ const APPS = [
     return appChunk(this, r, true);
   }],
   ['POST', '/apps/{id}/setup', AUTHED, function (r) {
-    const b = readJSON(r.body, { files: 'files', installer: 'string' });
+    const b = readJSON(r.body, { files: 'files', installer: 'string', ready: 'string' });
     if (b.error) return fail(400, b.error);
     const x = findApp(this, r.params.id);
     if (!x) return appMissing();
     if (!appInstalls(asStr(x.source))) return fail(400, `${asStr(x.name)} has no installer: only an app that installs takes a setup`);
     if (x.state !== 'ready') return appRefuse(409, 'not-ready');
     if (x.adding) return appRefuse(409, 'adding');
+    // A ready-made setup: its one file, which the engine downloads in steps.
+    const ready = asStr(b.v.ready);
+    if (ready !== '') {
+      const rd = asList(this.doc('apps').ready).map(asObj).find((m) => asStr(m.id) === ready);
+      if ((b.v.files || []).length || asStr(b.v.installer) !== '') return fail(400, 'a ready-made setup comes with no files');
+      if (!rd) return fail(400, `${goQuote(ready)} is no ready-made setup`);
+      b.v.files = [{ path: asStr(rd.file), size: asNum(rd.size) }];
+      b.v.installer = asStr(rd.file);
+    }
     const bad = appSetupIn(b.v, 'added-999');
     if (bad.error) return fail(400, bad.error);
     const doc = this.doc('apps');
@@ -3586,27 +3629,34 @@ const APPS = [
     const need = total + lack;
     const free = asNum(place.free);
     if (need > free) return jsonAnswer(507, { code: 'no-space', need, free, disk: filesDisk });
-    x.adding = { folder: top, files: files.map((f) => ({ path: f.path, size: f.size, received: 0 })), bytes: total, received: 0, installer: inst };
+    x.adding = { folder: top, files: files.map((f) => ({ path: f.path, size: f.size, received: 0 })), bytes: total, received: 0, installer: inst, ready, error: '' };
     place.free = Math.max(asNum(place.free) - total, 0);
+    if (ready !== '') {
+      x.job = { kind: 'fetch', bytes: 0, total };
+      appLater(this, 'fetch', asStr(x.id), APP_TICK);
+    }
     appsChanged(this);
     return jsonAnswer(201, x);
+  }],
+  ['POST', '/apps/{id}/setup/fetch', AUTHED, function (r) {
+    const x = findApp(this, r.params.id);
+    if (!x) return appMissing();
+    const ad = asObj(x.adding);
+    if (asStr(ad.ready) === '') return appRefuse(409, 'no-setup');
+    if (appBusy(x)) return appRefuse(409, 'busy');
+    ad.error = '';
+    x.job = { kind: 'fetch', bytes: asNum(ad.received), total: asNum(ad.bytes) };
+    appLater(this, 'fetch', asStr(x.id), APP_TICK);
+    appsChanged(this);
+    return x;
   }],
   ['POST', '/apps/{id}/setup/finish', AUTHED, function (r) {
     const x = findApp(this, r.params.id);
     if (!x) return appMissing();
-    if (!x.adding) return x;
+    if (!x.adding || asStr(asObj(x.adding).ready) !== '') return x;
     if (appBusy(x)) return appRefuse(409, 'busy');
-    const ad = asObj(x.adding);
-    const files = asList(ad.files).map(asObj);
-    if (files.some((f) => asNum(f.received) < asNum(f.size))) return appRefuse(409, 'incomplete');
-    const inst = asStr(ad.installer);
-    const more = appRankInstallers('installer', files.map((f) => ({ path: asStr(f.path), size: asNum(f.size) }))).filter((p) => p !== inst);
-    x.installers = [...asList(x.installers), inst, ...more];
-    x.installer = inst;
-    x.adding = null;
-    x.phase = 'install';
-    x.error = '';
-    x.used = asNum(x.used) + asNum(ad.bytes);
+    if (asList(asObj(x.adding).files).map(asObj).some((f) => asNum(f.received) < asNum(f.size))) return appRefuse(409, 'incomplete');
+    appSetupDone(x);
     appsChanged(this);
     return x;
   }],
@@ -3614,10 +3664,11 @@ const APPS = [
     const x = findApp(this, r.params.id);
     if (!x) return appMissing();
     if (!x.adding) return appRefuse(409, 'no-setup');
-    if (appBusy(x)) return appRefuse(409, 'busy');
+    if (appBusy(x) && asObj(x.job).kind !== 'fetch') return appRefuse(409, 'busy'); // a cancel stops its download
     const place = findPlace(this, appFilesDisk(x));
     if (place) place.free = asNum(place.free) + asNum(asObj(x.adding).bytes);
     x.adding = null;
+    x.job = null;
     appsChanged(this);
     return x;
   }],
@@ -3778,7 +3829,7 @@ const APPS = [
     const x = findApp(this, id);
     if (!x) return appMissing();
     if (x.running === true) return appRefuse(409, 'running');
-    if (appBusy(x) && asObj(x.job).kind !== 'verify') return appRefuse(409, 'busy'); // a removal stops a check
+    if (appBusy(x) && asObj(x.job).kind !== 'verify' && asObj(x.job).kind !== 'fetch') return appRefuse(409, 'busy'); // a removal stops a check or a download
     const doc = this.doc('apps');
     doc.apps = asList(doc.apps).filter((y) => asStr(asObj(y).id) !== id);
     const p = findPlace(this, appFilesDisk(x));

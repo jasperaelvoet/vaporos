@@ -143,6 +143,13 @@
   <form class="contents" id="apps-setup-form" novalidate>
     <div class="sheet-body">
       <p class="sheet-note" id="apps-setup-note"></p>
+      <section class="apps-ready" id="apps-setup-ready" aria-labelledby="apps-setup-ready-title" hidden>
+        <h3 class="apps-sub" id="apps-setup-ready-title">Ready-made</h3>
+        <p class="field-hint">VaporOS downloads it from its maker, and it installs by itself.</p>
+        <ul class="apps-ready-list" id="apps-setup-ready-list" role="list"></ul>
+        <p class="form-error" id="apps-setup-ready-error" role="alert"></p>
+        <h3 class="apps-sub">Your own installer</h3>
+      </section>
       <div class="apps-drop" id="apps-setup-drop">
         <p class="apps-drop-title">Drop the setup's files here</p>
         <div class="apps-drop-keys">

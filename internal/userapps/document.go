@@ -26,6 +26,8 @@ type Document struct {
 	Streaming bool       `json:"streaming"`
 	Limits    DocLimits  `json:"limits"`
 	Places    []DocPlace `json:"places"`
+	// Ready is the ready-made setups an installed app can take.
+	Ready []DocReady `json:"ready"`
 	// Local is GET /apps' alone (apps.state leaves it out): the request
 	// came from the local network, where apps may be added.
 	Local *bool `json:"local,omitempty"`
@@ -61,6 +63,14 @@ type DocApp struct {
 	Running    bool        `json:"running"`
 	Job        *Job        `json:"job"`
 	Adding     *DocAdding  `json:"adding"`
+	// Ready is which of its installers are ready-made setups.
+	Ready []DocReadyOf `json:"ready"`
+}
+
+// DocReadyOf says an installer of an app is the ready-made setup ID.
+type DocReadyOf struct {
+	Installer string `json:"installer"`
+	ID        string `json:"id"`
 }
 
 // DocAdding is the setup being added to an app: the folder it goes in,
@@ -71,6 +81,28 @@ type DocAdding struct {
 	Bytes     int64     `json:"bytes"`
 	Received  int64     `json:"received"`
 	Installer string    `json:"installer"`
+	// Ready is the ready-made setup VaporOS downloads ("" for an upload),
+	// Error why its download failed ("" while it has not).
+	Ready string `json:"ready"`
+	Error string `json:"error"`
+}
+
+// DocReady is one ready-made setup of the list.
+type DocReady struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	About string `json:"about"`
+	File  string `json:"file"`
+	Size  int64  `json:"size"`
+}
+
+// ReadyList is the list of ready-made setups as the document has it.
+func ReadyList() []DocReady {
+	out := make([]DocReady, 0, len(readyList))
+	for _, r := range readyList {
+		out = append(out, DocReady{ID: r.ID, Name: r.Name, About: r.About, File: r.File, Size: r.Size})
+	}
+	return out
 }
 
 type DocDrive struct {
@@ -131,6 +163,7 @@ type snapshot struct {
 	received map[string][]int64
 	adding   map[string][]int64 // the same for the setups being added
 	jobs     map[string]*Job
+	fetchErr map[string]string // why a ready-made setup's download failed
 }
 
 func (s *Service) snapshot() (snapshot, error) {
@@ -140,7 +173,7 @@ func (s *Service) snapshot() (snapshot, error) {
 	if err != nil {
 		return snapshot{}, err
 	}
-	sn := snapshot{received: map[string][]int64{}, adding: map[string][]int64{}, jobs: map[string]*Job{}}
+	sn := snapshot{received: map[string][]int64{}, adding: map[string][]int64{}, jobs: map[string]*Job{}, fetchErr: map[string]string{}}
 	for _, a := range r.Apps {
 		sn.apps = append(sn.apps, a.Clone())
 		st := s.states[a.ID]
@@ -156,6 +189,9 @@ func (s *Service) snapshot() (snapshot, error) {
 		if st.job != nil {
 			j := *st.job
 			sn.jobs[a.ID] = &j
+		}
+		if st.fetchErr != "" {
+			sn.fetchErr[a.ID] = st.fetchErr
 		}
 	}
 	return sn, nil
@@ -176,7 +212,7 @@ func (s *Service) Document() (*Document, error) {
 	running := s.runningApps()
 	d := &Document{Apps: []DocApp{}, Proton: sj.Proton, Streaming: s.streaming(),
 		Limits: DocLimits{Chunk: maxChunk, Files: MaxFiles, Receiving: maxReceiving},
-		Places: s.places(ms)}
+		Places: s.places(ms), Ready: ReadyList()}
 	for _, a := range sn.apps {
 		// A drive that is not there says nothing of what it holds: nothing
 		// is kept, and the next read asks the drive again.
@@ -201,8 +237,21 @@ func (s *Service) Document() (*Document, error) {
 			rec = read(rec, false)
 		}
 		x := s.docApp(a, ms, rec, sn.jobs[a.ID], sj, prep, running)
-		if ad := a.Adding; ad != nil {
+		switch ad := a.Adding; {
+		case ad == nil:
+		case ad.Ready == "":
 			x.Adding = docAdding(ad, read(sn.adding[a.ID], true))
+		default:
+			// A download: what its job last said, else what the drive
+			// holds, never kept (the job writes on).
+			var rec []int64
+			if j := sn.jobs[a.ID]; j != nil && j.Kind == "fetch" && j.Bytes != nil {
+				rec = []int64{*j.Bytes}
+			} else if got, err := s.readReceived(a, ad.Files, ms); err == nil {
+				rec = got
+			}
+			x.Adding = docAdding(ad, rec)
+			x.Adding.Error = sn.fetchErr[a.ID]
 		}
 		d.Apps = append(d.Apps, x)
 	}
@@ -213,7 +262,7 @@ func (s *Service) docApp(a *App, ms []gamedrive.Mount, rec []int64, job *Job, sj
 	x := DocApp{ID: a.ID, Key: a.Key, Name: a.Name, Kind: a.Kind, Source: a.Source, Disk: a.Disk,
 		FilesDisk: a.FilesDisk, State: a.State, Phase: a.Phase, Error: a.Error, Files: []DocFile{},
 		Installer: a.Installer, Installers: nonNil(a.Installers), Checked: a.Checked, Damaged: nonNil(a.Damaged), Target: a.Target, Workdir: a.Workdir,
-		Args: nonNil(a.Args), Candidates: []Candidate{}, Used: a.Used + a.FilesUsed, Job: job}
+		Args: nonNil(a.Args), Candidates: []Candidate{}, Used: a.Used + a.FilesUsed, Job: job, Ready: []DocReadyOf{}}
 	if p, err := a.Place(); err == nil && !p.System {
 		x.Drive.Label = p.Name
 	}
@@ -244,13 +293,16 @@ func (s *Service) docApp(a *App, ms []gamedrive.Mount, rec []int64, job *Job, sj
 		c.Args = nonNil(c.Args)
 		x.Candidates = append(x.Candidates, c)
 	}
+	for _, p := range slices.Sorted(maps.Keys(a.Ready)) {
+		x.Ready = append(x.Ready, DocReadyOf{Installer: p, ID: a.Ready[p]})
+	}
 	x.Steam = steamStatus(a.Key, sj, prep)
 	x.Running = runs(a.Key, prep, running)
 	return x
 }
 
 func docAdding(ad *Adding, rec []int64) *DocAdding {
-	x := &DocAdding{Files: []DocFile{}, Installer: ad.Installer}
+	x := &DocAdding{Files: []DocFile{}, Installer: ad.Installer, Ready: ad.Ready}
 	for i, f := range ad.Files {
 		x.Folder = AddedFolder(f.Path)
 		var got int64

@@ -349,7 +349,8 @@ func (s *Service) chunk(id string, setup bool, n int, offset int64, body io.Read
 		}
 		return 0, &apiError{404, map[string]any{"error": "no such app"}}
 	}
-	if setup && a.Adding == nil {
+	// A ready-made setup takes no bytes from a browser.
+	if setup && (a.Adding == nil || a.Adding.Ready != "") {
 		s.mu.Unlock()
 		return 0, refuse(409, "no-setup")
 	}
@@ -957,14 +958,21 @@ func CleanInstallers(list []string) []string {
 // resume unpacks again an archive whose unpack vosd's stop cut short, or whose
 // drive was not there: the command starts over, and an archive gone from a
 // drive that is there was unpacked. It checks the files of each app whose
-// check is due (verifyDue) the same way. sweep runs it at start and
-// whenever the connected drives change.
+// check is due (verifyDue) the same way, and downloads on each ready-made
+// setup being added whose download did not fail. sweep runs it at start
+// and whenever the connected drives change.
 func (s *Service) resume() {
 	s.mu.Lock()
 	r, err := s.load()
-	var ids, checks []string
+	var ids, checks, fetches []string
 	if err == nil {
 		for _, a := range r.Apps {
+			// A ready-made setup whose download did not fail goes on.
+			if ad := a.Adding; ad != nil && ad.Ready != "" && (s.states[a.ID] == nil || s.states[a.ID].fetchErr == "") && s.begin(a.ID, "fetch") {
+				s.states[a.ID].job = &Job{Kind: "fetch"}
+				fetches = append(fetches, a.ID)
+				continue
+			}
 			switch {
 			case a.State == StateUnpacking && s.begin(a.ID, "unpack"):
 				s.states[a.ID].job = &Job{Kind: "unpack"}
@@ -975,8 +983,11 @@ func (s *Service) resume() {
 		}
 	}
 	s.mu.Unlock()
-	if len(checks) > 0 {
+	if len(checks)+len(fetches) > 0 {
 		s.changed()
+	}
+	for _, id := range fetches {
+		s.background(func(ctx context.Context) { s.fetchSetup(ctx, id) })
 	}
 	for _, id := range ids {
 		s.background(func(ctx context.Context) { s.unpackThenScan(ctx, id) })

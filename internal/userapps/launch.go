@@ -276,6 +276,8 @@ func installRun(a *App, root string) ([]string, string, error) {
 		with = append(with, msiexecExe, "/i")
 	}
 	with = append(with, dosPath(path.Join(froot, rel)))
+	// A ready-made setup installs without asking.
+	with = append(with, readyArgs(a)...)
 	return with, filepath.Dir(filepath.Join(froot, rel)), nil
 }
 

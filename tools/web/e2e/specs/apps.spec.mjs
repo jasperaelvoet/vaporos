@@ -23,6 +23,7 @@ import { closed, request, write } from '../lib/dev.mjs';
 import { mergePatch } from '../../../../internal/web/jstest/lib/fixtures.mjs';
 import * as Words from '../../../../internal/web/static/js/apps-words.js';
 import * as Files from '../../../../internal/web/static/js/apps-files.js';
+import { bytes } from '../../../../internal/web/static/js/fmt.js';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'internal', 'web', 'fixtures');
 const json = (p) => JSON.parse(readFileSync(join(FIXTURES, p), 'utf8'));
@@ -434,7 +435,8 @@ export default [
         await page.locator('#apps-setup-sheet[open]').waitFor();
         assert.equal(await text(page.locator('#apps-setup-title')), add);
         assert.match(await text(page.locator('#apps-setup-note')), /^An installer the app still needs/);
-        assert.equal(await page.evaluate(() => document.activeElement.id), 'apps-setup-pick-files');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'apps-setup-title', 'the ready-made list comes first');
+        assert.deepEqual(await texts(page.locator('#apps-setup-ready-list .apps-option-name')), d.ready.map((r) => r.name));
         await assertAxe(page, 'the setup sheet open');
       });
       await step('the sheet says what is missing, and that an archive is no setup', async () => {
@@ -469,6 +471,93 @@ export default [
         assert.equal(await text(c.locator('.apps-hint')), `It installs into ${x.name}'s own Windows. When it closes, ${x.name} starts as before.`);
         assert.equal(await c.locator('.apps-progress').isVisible(), false);
         assert.equal(await c.getByRole('button', { name: add }).count(), 0, 'one setup at a time: it runs first');
+      });
+    },
+  },
+  {
+    id: 'SYS-apps-ready',
+    ui: ['next'],
+    async run(t) {
+      const { page, step } = t;
+      const d = doc();
+      const x = need(d.apps.find((a) => W.canAddSetup(a, d)), 'an installed app that takes a setup');
+      const r = need(d.ready.find((e) => e.id === 'vcredist-x64'), 'the ready-made Visual C++');
+      const c = card(page, x.name);
+      await step('a ready-made setup is added with one press: VaporOS downloads it', async () => {
+        await open(t);
+        await c.getByRole('button', { name: `Add a setup to ${x.name}` }).click();
+        await page.locator('#apps-setup-sheet[open]').waitFor();
+        const row = page.locator('.apps-ready-row', { hasText: r.name });
+        assert.equal(await text(row.locator('.apps-option-sub')), `${bytes(r.size)} · ${r.about}`);
+        const body = write(page, 'POST', `/apps/${x.id}/setup`);
+        await row.getByRole('button', { name: `Add ${r.name}` }).click();
+        assert.deepEqual(await body, { ready: r.id });
+        await closed(page, 'apps-setup-sheet');
+        await lineOf(page, x.name, `VaporOS downloads ${r.name} and adds it to ${x.name}. You can close this page.`);
+        assert.match(await text(c.locator('.apps-meta')), /Downloading a setup/);
+        assert.equal(await c.getByRole('button', { name: /^Choose the file/ }).count(), 0, 'nothing for this browser to send');
+        await c.getByRole('button', { name: `Cancel setup for ${x.name}` }).waitFor();
+      });
+      await step('once downloaded it is added by itself, and the tile installs it next', async () => {
+        await lineOf(page, x.name, `Start ${x.name} in Steam to install ${r.name}.`);
+        assert.match(await text(c.locator('.apps-meta')), /Ready to install/);
+        assert.match(await text(c.locator('.apps-hint')), /^It installs by itself into /);
+        assert.equal(await c.locator('.apps-progress').isVisible(), false);
+        assert.equal(await c.getByRole('button', { name: `Cancel setup for ${x.name}` }).count(), 0);
+      });
+    },
+  },
+  {
+    id: 'SYS-apps-ready-retry',
+    ui: ['next'],
+    preset: 'apps-fetch',
+    async run(t) {
+      const { page, step } = t;
+      const d = doc('apps-fetch');
+      const x = need(d.apps.find((a) => W.retry(a)), "an app with a ready-made setup whose download failed");
+      const ad = W.adding(x, d);
+      const c = card(page, x.name);
+      const again = `Try again to download ${x.name}'s setup`;
+      await step('a download that failed says so, on System and on the card, with what the box has', async () => {
+        await open(t, '/system');
+        await until(page, (w) => document.getElementById('sum-apps').textContent.trim() === w, W.rowLine(d)[0]);
+        await open(t);
+        assert.match(await text(c.locator('.apps-meta')), /Download failed/);
+        assert.equal(await text(c.locator('.apps-line')), W.look(x, null, d).line);
+        assert.equal(await text(c.locator('.apps-bar-text')), W.of(ad.received, ad.bytes));
+        await assertAxe(page, 'a ready-made setup that failed to download');
+      });
+      await step('Try again downloads the rest and adds it', async () => {
+        const fetched = request(page, 'POST', `/apps/${x.id}/setup/fetch`);
+        await c.getByRole('button', { name: again }).click();
+        await fetched;
+        await lineOf(page, x.name, `VaporOS downloads ${ad.name} and adds it to ${x.name}. You can close this page.`);
+        assert.equal(await c.getByRole('button', { name: again }).count(), 0);
+        await lineOf(page, x.name, `Start ${x.name} in Steam to install ${ad.name}.`);
+      });
+    },
+  },
+  {
+    id: 'SYS-apps-ready-cancel',
+    ui: ['next'],
+    preset: 'apps-fetch',
+    async run(t) {
+      const { page, step } = t;
+      const d = doc('apps-fetch');
+      const x = need(d.apps.find((a) => W.retry(a)), "an app with a ready-made setup whose download failed");
+      const ad = W.adding(x, d);
+      const c = card(page, x.name);
+      await step('Cancel setup deletes what was downloaded and leaves the app as it was', async () => {
+        await open(t);
+        await c.getByRole('button', { name: `Cancel setup for ${x.name}` }).click();
+        await page.locator('#confirm[open]').waitFor();
+        assert.equal(await text(page.locator('#confirm-body')), `What VaporOS received of ${ad.name} is deleted. ${x.name} stays as it is.`);
+        const del = request(page, 'DELETE', `/apps/${x.id}/setup`);
+        await page.click('#confirm-ok');
+        await del;
+        await notice(page, `${ad.name} isn't added to ${x.name}.`);
+        await lineOf(page, x.name, W.look({ ...x, adding: null }, null, d).line);
+        await c.getByRole('button', { name: `Add a setup to ${x.name}` }).waitFor();
       });
     },
   },

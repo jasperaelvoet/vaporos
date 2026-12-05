@@ -176,6 +176,15 @@
   }
   .apps-drop-keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
   .apps-drop-hint { max-width: 26em; }
+  /* the ready-made setups: a name, what it is for, and Add */
+  .apps-ready { display: grid; gap: 0.5rem; }
+  .apps-ready[hidden] { display: none; }
+  .apps-sub { margin: 0; font-size: var(--text-md); font-weight: 650; }
+  .apps-ready > .apps-sub:last-child { margin-top: 0.75rem; }
+  .apps-ready-list { display: grid; margin: 0; padding: 0; list-style: none; border-radius: var(--radius-xl); background: var(--color-surface-2); overflow: hidden; }
+  .apps-ready-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; min-height: 3.5rem; padding: 0.625rem 0.875rem; border-top: 1px solid var(--color-line); }
+  .apps-ready-row:first-child { border-top: 0; }
+  .apps-ready-row .btn { flex: none; }
   .apps-picked { display: grid; gap: 0.5rem; padding: 0.75rem 0.875rem; border-radius: var(--radius-lg); background: var(--color-surface-2); }
   .apps-picked[hidden] { display: none; }
   .apps-picked-sum { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0; font-weight: 600; }
@@ -212,7 +221,7 @@
   }
 
   @media (forced-colors: active) {
-    .apps-card, .apps-more, .apps-empty, .apps-kind, .apps-drop, .apps-picked, .apps-off, .apps-hint { border: 1px solid CanvasText; }
+    .apps-card, .apps-more, .apps-empty, .apps-kind, .apps-drop, .apps-picked, .apps-ready-list, .apps-off, .apps-hint { border: 1px solid CanvasText; }
     .apps-chip { border: 1px solid CanvasText; forced-color-adjust: none; background: Canvas; color: CanvasText; }
     .apps-card[data-state="fault"]::before, .apps-card[data-warm]::after { forced-color-adjust: none; }
     .apps-step-bar { border: 1px solid CanvasText; }
@@ -222,6 +231,6 @@
     .apps-drop[data-over] { border-color: Highlight; }
     .apps-dot { border: 1px solid CanvasText; }
     .apps-radio:checked + .apps-dot::before { forced-color-adjust: none; background: Highlight; }
-    :is(.apps-actions, .apps-tools-keys, .apps-drop-keys, .apps-picked-sum, .apps-rescan-row, .apps-empty) .btn { border: 1px solid ButtonText; background: ButtonFace; color: ButtonText; }
+    :is(.apps-actions, .apps-tools-keys, .apps-drop-keys, .apps-picked-sum, .apps-ready-row, .apps-rescan-row, .apps-empty) .btn { border: 1px solid ButtonText; background: ButtonFace; color: ButtonText; }
   }
 }

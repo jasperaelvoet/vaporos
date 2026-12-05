@@ -1,7 +1,8 @@
 // pages/apps-upload.js: System › Apps' uploads (docs/CONTRACTS.md "Apps",
 // Adding and Adding a setup), loaded when one starts: 16 MiB slices PUT at
 // the offset the box has, the finish once every file is there, the files
-// chosen again after a drop or a reload, and Cancel setup. The page
+// chosen again after a drop or a reload, Cancel setup and a ready-made
+// setup's Try again. The page
 // (apps.js) keeps the uploads themselves and paints them; c is its side.
 
 import { api, errorText } from '../core/api.js';
@@ -185,7 +186,7 @@ export function uploads(c) {
   // cancel is Cancel setup: what the box received of it is deleted.
   async function cancel(id, btn) {
     const x = c.find(id);
-    const ad = x && W.adding(x);
+    const ad = x && W.adding(x, c.doc());
     if (!ad || !(await c.confirm('app-setup-cancel', { name: x.name, label: ad.name }))) return;
     await busy(btn, async () => {
       const up = c.ups.get(id);
@@ -198,5 +199,11 @@ export function uploads(c) {
     }, c.fail);
   }
 
-  return { send, finish, began, repicked, cancel };
+  // retry downloads a ready-made setup again, from what the box has of it.
+  const retry = (id, btn) => busy(btn, async () => {
+    c.merge(await api('POST', `/apps/${enc(id)}/setup/fetch`, {}));
+    c.paint(id);
+  }, c.fail);
+
+  return { send, finish, began, repicked, cancel, retry };
 }

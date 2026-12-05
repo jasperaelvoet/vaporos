@@ -155,6 +155,17 @@ func (a *App) checkAdded() error {
 			own = top
 		}
 		tops[own] = true
+		if ad.Ready != "" && (!readyIDRe.MatchString(ad.Ready) || len(ad.Ready) > 40 || len(ad.Files) != 1) {
+			return fmt.Errorf("adding: bad ready-made setup %q", ad.Ready)
+		}
+	}
+	if len(a.Ready) > MaxAdded {
+		return fmt.Errorf("more than %d ready-made setups", MaxAdded)
+	}
+	for p, id := range a.Ready {
+		if !containsPath(a.Added, p) || !IsInstaller(p) || !readyIDRe.MatchString(id) || len(id) > 40 {
+			return fmt.Errorf("the ready-made setup %q of %q is none of the added installers", id, p)
+		}
 	}
 	for _, f := range a.Files {
 		if t, _, ok := strings.Cut(f.Path, "/"); ok && tops[strings.ToLower(t)] {

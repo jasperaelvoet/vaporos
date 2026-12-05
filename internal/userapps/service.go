@@ -65,11 +65,15 @@ type appState struct {
 	received []int64    // per file while receiving; nil until read from the drive
 	// addReceived is the same for the setup being added (Adding).
 	addReceived []int64
-	job         *Job
-	tried       time.Time // the .vaporos/installing time the watch last scanned for
-	triedAt     time.Time // when
-	// A check of the files that runs: stop ends it, done closes once it
-	// ended (a removal stops it).
+	// fetchErr is why the download of a ready-made setup failed ("" when
+	// it did not): kept until it is tried again or cancelled.
+	fetchErr string
+	job      *Job
+	tried    time.Time // the .vaporos/installing time the watch last scanned for
+	triedAt  time.Time // when
+	// A check of the files or a ready-made setup's download that runs:
+	// stop ends it, done closes once it ended (a removal stops either, a
+	// cancelled setup its download).
 	stop context.CancelFunc
 	done chan struct{}
 }

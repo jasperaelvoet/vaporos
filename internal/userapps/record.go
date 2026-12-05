@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -93,34 +94,37 @@ type Leftover struct {
 
 // App is one app people added.
 type App struct {
-	ID          string      `json:"id"`
-	Key         string      `json:"key"`
-	Name        string      `json:"name"`
-	Kind        string      `json:"kind"`
-	Source      string      `json:"source"`
-	Disk        string      `json:"disk"`
-	UUID        string      `json:"uuid"`
-	FilesDisk   string      `json:"files_disk"`
-	FilesUUID   string      `json:"files_uuid"`
-	Files       []File      `json:"files"`
-	Installer   string      `json:"installer"`
-	Installers  []string    `json:"installers"`
-	Added       []File      `json:"added,omitempty"`  // the setups added later, each under added-<n>/
-	Adding      *Adding     `json:"adding,omitempty"` // the one being received
-	Checked     string      `json:"checked"`
-	Damaged     []string    `json:"damaged"`
-	State       string      `json:"state"`
-	Error       string      `json:"error"`
-	Phase       string      `json:"phase"`
-	Target      string      `json:"target"`
-	Workdir     string      `json:"workdir"`
-	Args        []string    `json:"args"`
-	Candidates  []Candidate `json:"candidates"`
-	Used        int64       `json:"used"`
-	FilesUsed   int64       `json:"files_used"`
-	Created     string      `json:"created"`
-	ScannedAt   string      `json:"scanned_at"`
-	InstalledAt string      `json:"installed_at"`
+	ID         string   `json:"id"`
+	Key        string   `json:"key"`
+	Name       string   `json:"name"`
+	Kind       string   `json:"kind"`
+	Source     string   `json:"source"`
+	Disk       string   `json:"disk"`
+	UUID       string   `json:"uuid"`
+	FilesDisk  string   `json:"files_disk"`
+	FilesUUID  string   `json:"files_uuid"`
+	Files      []File   `json:"files"`
+	Installer  string   `json:"installer"`
+	Installers []string `json:"installers"`
+	Added      []File   `json:"added,omitempty"`  // the setups added later, each under added-<n>/
+	Adding     *Adding  `json:"adding,omitempty"` // the one being received
+	// Ready names the ready-made setup each added installer came from
+	// (path to id), whose arguments its install run takes.
+	Ready       map[string]string `json:"ready,omitempty"`
+	Checked     string            `json:"checked"`
+	Damaged     []string          `json:"damaged"`
+	State       string            `json:"state"`
+	Error       string            `json:"error"`
+	Phase       string            `json:"phase"`
+	Target      string            `json:"target"`
+	Workdir     string            `json:"workdir"`
+	Args        []string          `json:"args"`
+	Candidates  []Candidate       `json:"candidates"`
+	Used        int64             `json:"used"`
+	FilesUsed   int64             `json:"files_used"`
+	Created     string            `json:"created"`
+	ScannedAt   string            `json:"scanned_at"`
+	InstalledAt string            `json:"installed_at"`
 }
 
 // Adding is a setup being added to an installed app: its files, all in
@@ -130,6 +134,9 @@ type Adding struct {
 	Files     []File `json:"files"`
 	Installer string `json:"installer"`
 	Created   string `json:"created"`
+	// Ready is the ready-made setup VaporOS downloads ("" for one a
+	// browser uploads): its one file is the list's.
+	Ready string `json:"ready,omitempty"`
 }
 
 // File is one uploaded file, relative to the root's files/.
@@ -261,6 +268,7 @@ func (a *App) Clone() *App {
 		ad.Files = slices.Clone(ad.Files)
 		c.Adding = &ad
 	}
+	c.Ready = maps.Clone(a.Ready)
 	c.Damaged = slices.Clone(a.Damaged)
 	c.Args = slices.Clone(a.Args)
 	c.Candidates = slices.Clone(a.Candidates)
@@ -367,6 +375,9 @@ func (r *Record) normalize() {
 		}
 		if len(a.Added) == 0 {
 			a.Added = nil // left out of the file
+		}
+		if len(a.Ready) == 0 {
+			a.Ready = nil
 		}
 		if a.Adding != nil && a.Adding.Files == nil {
 			a.Adding.Files = []File{}

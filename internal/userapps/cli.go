@@ -23,6 +23,7 @@ import (
 const cliUsage = `usage: vos apps unpack --files-root R --archive=REL
        vos apps installers --files-root R
        vos apps verify --files-root R
+       vos apps fetch --files-root R
        vos apps scan --root R [--check REL]
        vos apps cls-fix --root R --watch PID
        vos apps purge --dir D`
@@ -92,7 +93,7 @@ func Reserve(system bool) int64 {
 	return 1 << 30
 }
 
-// CLI is `vos apps unpack|installers|verify|scan|purge`, which vosd runs
+// CLI is `vos apps unpack|installers|verify|fetch|scan|purge`, which vosd runs
 // as vapor, `vos apps cls-fix`, which the launch hook starts as vapor, and
 // `vos apps bsdtar`, unpack's sandboxed re-exec
 // (docs/CONTRACTS.md "Binary" and "Apps"): root never reads an archive,
@@ -127,7 +128,7 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "unpack":
 		fs.StringVar(&filesRoot, "files-root", "", "the folder that holds the app's files/")
 		fs.StringVar(&archive, "archive", "", "the archive, relative to files/ (--archive=REL)")
-	case "installers", "verify":
+	case "installers", "verify", "fetch":
 		fs.StringVar(&filesRoot, "files-root", "", "the folder that holds the app's files/")
 	case "cls-fix":
 		fs.StringVar(&root, "root", "", "the app's root")
@@ -203,6 +204,11 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if a.Source != SourceInstallerArchive {
 			return usage("%s has no installer's archive", a.ID)
 		}
+	case "fetch":
+		fail = CodeFetchFailed
+		if a.Adding == nil || len(a.Adding.Files) != 1 || ReadyByID(a.Adding.Ready) == nil {
+			return usage("%s has no ready-made setup this VaporOS knows being added", a.ID)
+		}
 	case "verify", "cls-fix":
 		fail = CodeVerifyFailed
 		if !a.Installs() {
@@ -259,6 +265,13 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		printLine(stdout, res)
+	case args[0] == "fetch":
+		ctx, cancel := context.WithTimeout(ctx, fetchTime)
+		defer cancel()
+		if err := fetchReady(ctx, p, ReadyByID(a.Adding.Ready), a.Adding.Files[0].Path, stderr); err != nil {
+			return refused(gone(a, locate, err), CodeFetchFailed)
+		}
+		printLine(stdout, struct{}{})
 	case args[0] == "cls-fix":
 		if err := clsFix(ctx, p, watch); err != nil {
 			fmt.Fprintf(stderr, "vos apps cls-fix: %v\n", err)
